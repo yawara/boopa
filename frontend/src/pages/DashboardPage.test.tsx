@@ -35,6 +35,10 @@ function mockApi(options?: { selected?: "ubuntu" | "fedora" | "arch" }) {
     renderedYaml: buildRenderedYaml("boopa-ubuntu"),
     hasPassword: true,
   };
+  let installerAutomation = {
+    ubuntuAutoinstallEnabled: false,
+    fedoraKickstartEnabled: false,
+  };
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -58,6 +62,19 @@ function mockApi(options?: { selected?: "ubuntu" | "fedora" | "arch" }) {
       return new Response(
         JSON.stringify({
           selected,
+          runtime: {
+            enabled: false,
+            mode: "disabled",
+            bindAddress: "0.0.0.0:67",
+            subnet: null,
+            poolStart: null,
+            poolEnd: null,
+            router: null,
+            dnsServers: [],
+            leaseDurationSecs: null,
+            activeLeaseCount: 0,
+            activeLeases: [],
+          },
           bios: {
             bootFilename: `${selected}/bios/lpxelinux.0`,
             nextServer: "set to the boopa host IP",
@@ -105,6 +122,13 @@ function mockApi(options?: { selected?: "ubuntu" | "fedora" | "arch" }) {
       });
     }
 
+    if (request.method === "GET" && url.endsWith("/api/installer-automation")) {
+      return new Response(JSON.stringify(installerAutomation), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (request.method === "PUT" && url.endsWith("/api/selection")) {
       const body = await request.json();
       selected = body.distro;
@@ -139,6 +163,14 @@ function mockApi(options?: { selected?: "ubuntu" | "fedora" | "arch" }) {
       });
     }
 
+    if (request.method === "PUT" && url.endsWith("/api/installer-automation")) {
+      installerAutomation = await request.json();
+      return new Response(JSON.stringify(installerAutomation), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     throw new Error(`Unexpected request: ${request.method} ${url}`);
   });
 
@@ -163,7 +195,9 @@ describe("DashboardPage", () => {
     expect(await screen.findByText("boopa")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "boopa logo" })).toBeInTheDocument();
     expect(await screen.findByText("Asset readiness for ubuntu")).toBeInTheDocument();
-    expect(await screen.findByText("Manual settings for ubuntu")).toBeInTheDocument();
+    expect(await screen.findByText("DHCP state for ubuntu")).toBeInTheDocument();
+    expect(await screen.findByText("Disabled")).toBeInTheDocument();
+    expect(await screen.findByText("Installer automation defaults")).toBeInTheDocument();
     expect(await screen.findByText("Ubuntu autoinstall defaults")).toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText("Distro"), "fedora");
@@ -206,6 +240,36 @@ describe("DashboardPage", () => {
     });
 
     expect(await screen.findByText(/hostname: lab-node/)).toBeInTheDocument();
+  });
+
+  it("saves installer automation defaults independently from the ubuntu editor", async () => {
+    const fetchMock = mockApi();
+    render(
+      <AppProviders store={createTestStore()}>
+        <DashboardPage />
+      </AppProviders>,
+    );
+
+    const fedoraToggle = await screen.findByLabelText(
+      "Enable Fedora kickstart by default",
+    );
+    const saveButton = await screen.findByRole("button", {
+      name: "Save Installer Defaults",
+    });
+
+    expect(saveButton).toBeDisabled();
+    await userEvent.click(fedoraToggle);
+    await waitFor(() => {
+      expect(saveButton).toBeEnabled();
+    });
+    await userEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const request = input instanceof Request ? input : new Request(input);
+        return request.method === "PUT" && request.url.endsWith("/api/installer-automation");
+      })).toBe(true);
+    });
   });
 
   it("hides the autoinstall panel when ubuntu is not selected", async () => {

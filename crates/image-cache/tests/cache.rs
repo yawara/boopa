@@ -4,8 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use boot_recipe::{BootMode, DistroId, get_recipe};
-use image_cache::{AssetDownloader, CacheStatus, DownloadFuture, ImageCache};
+use boot_recipe::{Architecture, BootMode, DistroId, get_recipe};
+use image_cache::{
+    AssetDownloader, CacheStatus, DownloadFuture, ImageCache, storage_relative_path,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -76,7 +78,7 @@ async fn resolves_relative_paths_under_root() {
     let cache = ImageCache::new(tempdir.path()).await.expect("cache");
 
     assert_eq!(
-        cache.resolve("ubuntu/bios/kernel"),
+        cache.resolve_for("ubuntu/bios/kernel", BootMode::Bios, Architecture::X86_64),
         tempdir.path().join("ubuntu/bios/kernel")
     );
 }
@@ -110,9 +112,13 @@ async fn refresh_writes_downloaded_payload_bytes() {
             .all(|entry| matches!(entry.status, CacheStatus::Refreshed))
     );
     assert_eq!(
-        tokio::fs::read(tempdir.path().join("ubuntu/uefi/kernel"))
-            .await
-            .expect("kernel bytes"),
+        tokio::fs::read(tempdir.path().join(storage_relative_path(
+            "ubuntu/uefi/kernel",
+            BootMode::Uefi,
+            Architecture::X86_64,
+        )))
+        .await
+        .expect("kernel bytes"),
         b"payload:ubuntu/uefi/kernel"
     );
 
@@ -178,7 +184,11 @@ async fn refresh_rebuilds_manifest_from_existing_files_without_redownloading() {
     let mut payloads = HashMap::new();
     for mode in [BootMode::Bios, BootMode::Uefi] {
         for asset in get_recipe(DistroId::Ubuntu, mode).expect("recipe").assets {
-            let path = tempdir.path().join(&asset.relative_path);
+            let path = tempdir.path().join(storage_relative_path(
+                &asset.relative_path,
+                mode,
+                Architecture::X86_64,
+            ));
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await.expect("parent");
             }
@@ -232,7 +242,11 @@ async fn refresh_redownloads_missing_asset_even_when_manifest_exists() {
         .refresh_distro(DistroId::Ubuntu)
         .await
         .expect("initial refresh");
-    let missing_asset = tempdir.path().join("ubuntu/uefi/kernel");
+    let missing_asset = tempdir.path().join(storage_relative_path(
+        "ubuntu/uefi/kernel",
+        BootMode::Uefi,
+        Architecture::X86_64,
+    ));
     tokio::fs::remove_file(&missing_asset)
         .await
         .expect("remove cached asset");
@@ -272,9 +286,16 @@ async fn refresh_redownloads_asset_when_manifest_hash_mismatches() {
         .refresh_distro(DistroId::Ubuntu)
         .await
         .expect("initial refresh");
-    tokio::fs::write(tempdir.path().join("ubuntu/uefi/kernel"), b"tampered")
-        .await
-        .expect("tamper asset");
+    tokio::fs::write(
+        tempdir.path().join(storage_relative_path(
+            "ubuntu/uefi/kernel",
+            BootMode::Uefi,
+            Architecture::X86_64,
+        )),
+        b"tampered",
+    )
+    .await
+    .expect("tamper asset");
     let initial_call_count = downloader.call_count();
 
     let entries = cache
@@ -289,9 +310,13 @@ async fn refresh_redownloads_asset_when_manifest_hash_mismatches() {
     assert_eq!(kernel_entry.status, CacheStatus::Refreshed);
     assert_eq!(downloader.call_count(), initial_call_count + 1);
     assert_eq!(
-        tokio::fs::read(tempdir.path().join("ubuntu/uefi/kernel"))
-            .await
-            .expect("kernel bytes"),
+        tokio::fs::read(tempdir.path().join(storage_relative_path(
+            "ubuntu/uefi/kernel",
+            BootMode::Uefi,
+            Architecture::X86_64,
+        )))
+        .await
+        .expect("kernel bytes"),
         b"payload:ubuntu/uefi/kernel"
     );
 }
@@ -323,11 +348,21 @@ async fn refresh_redownloads_asset_when_source_url_changes() {
         .await
         .expect("cache");
 
-    tokio::fs::create_dir_all(tempdir.path().join("ubuntu/uefi"))
-        .await
-        .expect("uefi dir");
+    tokio::fs::create_dir_all(
+        tempdir.path().join(
+            storage_relative_path("ubuntu/uefi/kernel", BootMode::Uefi, Architecture::X86_64)
+                .parent()
+                .expect("parent"),
+        ),
+    )
+    .await
+    .expect("uefi dir");
     tokio::fs::write(
-        tempdir.path().join("ubuntu/uefi/kernel"),
+        tempdir.path().join(storage_relative_path(
+            "ubuntu/uefi/kernel",
+            BootMode::Uefi,
+            Architecture::X86_64,
+        )),
         b"payload:ubuntu/uefi/kernel",
     )
     .await
@@ -336,8 +371,8 @@ async fn refresh_redownloads_asset_when_source_url_changes() {
     tokio::fs::write(
         tempdir.path().join("manifest.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "entries": [{
-                "relativePath": "ubuntu/uefi/kernel",
+                "entries": [{
+                "storagePath": storage_relative_path("ubuntu/uefi/kernel", BootMode::Uefi, Architecture::X86_64).to_string_lossy(),
                 "sourceUrl": old_url,
                 "sha256": sha256_hex(seeded_kernel),
                 "syncedAt": 1,
@@ -366,6 +401,53 @@ async fn refresh_redownloads_asset_when_source_url_changes() {
             .iter()
             .any(|url| url == &new_url)
     );
+}
+
+#[tokio::test]
+async fn uefi_architectures_keep_separate_cache_objects() {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let mut payloads = HashMap::new();
+    for arch in [Architecture::X86_64, Architecture::Aarch64] {
+        for asset in boot_recipe::get_recipe_for(DistroId::Ubuntu, BootMode::Uefi, arch)
+            .expect("arch recipe")
+            .assets
+        {
+            payloads.insert(
+                asset.source_url.clone(),
+                format!("{arch}:{}", asset.relative_path).into_bytes(),
+            );
+        }
+    }
+    let downloader = FakeDownloader::new(payloads);
+    let cache = ImageCache::with_downloader(tempdir.path(), Arc::new(downloader))
+        .await
+        .expect("cache");
+
+    cache
+        .refresh_distro_mode_for_arch(DistroId::Ubuntu, BootMode::Uefi, Architecture::X86_64)
+        .await
+        .expect("refresh x86");
+    cache
+        .refresh_distro_mode_for_arch(DistroId::Ubuntu, BootMode::Uefi, Architecture::Aarch64)
+        .await
+        .expect("refresh arm");
+
+    let x86_kernel = tokio::fs::read(tempdir.path().join(storage_relative_path(
+        "ubuntu/uefi/kernel",
+        BootMode::Uefi,
+        Architecture::X86_64,
+    )))
+    .await
+    .expect("x86 kernel");
+    let arm_kernel = tokio::fs::read(tempdir.path().join(storage_relative_path(
+        "ubuntu/uefi/kernel",
+        BootMode::Uefi,
+        Architecture::Aarch64,
+    )))
+    .await
+    .expect("arm kernel");
+
+    assert_ne!(x86_kernel, arm_kernel);
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

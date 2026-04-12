@@ -116,7 +116,11 @@ mod tests {
 
     use tokio::{fs, net::UdpSocket, sync::Mutex, task::JoinHandle, time::timeout};
 
-    use crate::{app_state::AppState, config::Config};
+    use crate::{
+        app_state::AppState,
+        config::{Config, DhcpConfig},
+    };
+    use image_cache::storage_relative_path;
 
     static TFTP_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -185,7 +189,22 @@ mod tests {
     }
 
     async fn seed_asset(tempdir: &tempfile::TempDir, relative_path: &str, bytes: &[u8]) {
-        let path = tempdir.path().join("data/cache").join(relative_path);
+        let path = tempdir
+            .path()
+            .join("data/cache")
+            .join(storage_relative_path(
+                relative_path,
+                if relative_path.contains("/bios/") {
+                    boot_recipe::BootMode::Bios
+                } else {
+                    boot_recipe::BootMode::Uefi
+                },
+                if relative_path.contains("aa64") {
+                    boot_recipe::Architecture::Aarch64
+                } else {
+                    boot_recipe::Architecture::X86_64
+                },
+            ));
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await.expect("cache dir");
         }
@@ -211,6 +230,9 @@ mod tests {
                 api_bind: ([127, 0, 0, 1], 0).into(),
                 tftp_bind,
                 tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+                dhcp: DhcpConfig::default(),
+                boot_arch: boot_recipe::Architecture::X86_64,
+                installer_automation_override: None,
                 data_dir: tempdir.path().join("data"),
                 frontend_dir: tempdir.path().join("frontend"),
             })
@@ -292,6 +314,6 @@ mod tests {
 
         let payload = String::from_utf8(payload).expect("utf8");
         assert!(payload.contains("linuxefi /fedora/uefi/kernel"));
-        assert!(payload.contains("inst.ks=http://10.0.2.2:0/boot/fedora/uefi/kickstart/ks.cfg"));
+        assert!(!payload.contains("inst.ks=http://10.0.2.2:0/boot/fedora/uefi/kickstart/ks.cfg"));
     }
 }

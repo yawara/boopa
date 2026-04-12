@@ -5,13 +5,29 @@ use actix_web::{
     body::to_bytes,
     test::{self, TestRequest},
 };
-use boopa::{app_state::AppState, config::Config, http, tftp::resolve_request};
-use boot_recipe::DistroId;
+use boopa::{
+    app_state::AppState,
+    config::{Config, DhcpConfig},
+    http,
+    tftp::resolve_request,
+};
+use boot_recipe::{Architecture, BootMode, DistroId};
+use image_cache::storage_relative_path;
 
 #[tokio::test]
 async fn resolves_tftp_request_for_cached_asset() {
     let tempdir = tempfile::tempdir().expect("tempdir");
-    let cache_dir = tempdir.path().join("data/cache/ubuntu/bios");
+    let cache_dir = tempdir
+        .path()
+        .join("data/cache")
+        .join(storage_relative_path(
+            "ubuntu/bios/kernel",
+            BootMode::Bios,
+            Architecture::X86_64,
+        ))
+        .parent()
+        .expect("cache dir")
+        .to_path_buf();
     tokio::fs::create_dir_all(&cache_dir)
         .await
         .expect("cache dir");
@@ -24,6 +40,9 @@ async fn resolves_tftp_request_for_cached_asset() {
             api_bind: ([127, 0, 0, 1], 0).into(),
             tftp_bind: ([127, 0, 0, 1], 0).into(),
             tftp_advertise_addr: ([127, 0, 0, 1], 6969).into(),
+            dhcp: DhcpConfig::default(),
+            boot_arch: boot_recipe::Architecture::X86_64,
+            installer_automation_override: None,
             data_dir: tempdir.path().join("data"),
             frontend_dir: tempdir.path().join("frontend"),
         })
@@ -43,6 +62,9 @@ async fn resolves_tftp_request_for_generated_grub_alias() {
             api_bind: ([127, 0, 0, 1], 0).into(),
             tftp_bind: ([127, 0, 0, 1], 0).into(),
             tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+            dhcp: DhcpConfig::default(),
+            boot_arch: boot_recipe::Architecture::X86_64,
+            installer_automation_override: None,
             data_dir: tempdir.path().join("data"),
             frontend_dir: tempdir.path().join("frontend"),
         })
@@ -65,6 +87,9 @@ async fn generated_grub_config_contains_ubuntu_iso_url() {
             api_bind: ([127, 0, 0, 1], 18080).into(),
             tftp_bind: ([127, 0, 0, 1], 0).into(),
             tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+            dhcp: DhcpConfig::default(),
+            boot_arch: boot_recipe::Architecture::X86_64,
+            installer_automation_override: None,
             data_dir: tempdir.path().join("data"),
             frontend_dir: tempdir.path().join("frontend"),
         })
@@ -86,9 +111,9 @@ async fn generated_grub_config_contains_ubuntu_iso_url() {
     let payload = String::from_utf8(body.to_vec()).expect("utf8");
     assert!(payload.contains("boot=casper"));
     assert!(payload.contains("iso-url=http://10.0.2.2:18080/boot/ubuntu/uefi/live-server.iso"));
-    assert!(payload.contains("autoinstall"));
+    assert!(!payload.contains("autoinstall"));
     assert!(
-        payload.contains("ds=nocloud-net;s=http://10.0.2.2:18080/boot/ubuntu/uefi/autoinstall/")
+        !payload.contains("ds=nocloud-net;s=http://10.0.2.2:18080/boot/ubuntu/uefi/autoinstall/")
     );
 }
 
@@ -100,6 +125,9 @@ async fn generated_tftp_grub_aliases_follow_selected_fedora_distro() {
             api_bind: ([127, 0, 0, 1], 18080).into(),
             tftp_bind: ([127, 0, 0, 1], 0).into(),
             tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+            dhcp: DhcpConfig::default(),
+            boot_arch: boot_recipe::Architecture::X86_64,
+            installer_automation_override: None,
             data_dir: tempdir.path().join("data"),
             frontend_dir: tempdir.path().join("frontend"),
         })

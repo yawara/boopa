@@ -1,0 +1,374 @@
+[
+  {
+    "distro": "ubuntu",
+    "bootMode": "bios",
+    "arch": "x86_64",
+    "label": "Ubuntu BIOS",
+    "dhcp": {
+      "bootFilename": "ubuntu/bios/lpxelinux.0",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86 BIOS",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "ubuntu/bios/lpxelinux.0",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "pxelinux",
+        "relativePath": "ubuntu/bios/lpxelinux.0",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/pxelinux.0"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "ubuntu/bios/kernel",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/linux"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "ubuntu/bios/initrd",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/initrd"
+      }
+    ]
+  },
+  {
+    "distro": "ubuntu",
+    "bootMode": "uefi",
+    "arch": "x86_64",
+    "label": "Ubuntu UEFI",
+    "dhcp": {
+      "bootFilename": "ubuntu/uefi/grubx64.efi",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86_64 UEFI",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "ubuntu/uefi/grubx64.efi",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "grub",
+        "relativePath": "ubuntu/uefi/grubx64.efi",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/grubx64.efi"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "ubuntu/uefi/kernel",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/linux"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "ubuntu/uefi/initrd",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/netboot/amd64/initrd"
+      },
+      {
+        "logicalName": "iso",
+        "relativePath": "ubuntu/uefi/live-server.iso",
+        "sourceUrl": "https://releases.ubuntu.com/24.04/ubuntu-24.04.4-live-server-amd64.iso"
+      }
+    ]
+  },
+  {
+    "distro": "ubuntu",
+    "bootMode": "uefi",
+    "arch": "aarch64",
+    "label": "Ubuntu UEFI (aarch64)",
+    "dhcp": {
+      "bootFilename": "ubuntu/uefi/grubaa64.efi",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "AArch64 UEFI",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "ubuntu/uefi/grubaa64.efi",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "grub",
+        "relativePath": "ubuntu/uefi/grubaa64.efi",
+        "sourceUrl": "https://cdimage.ubuntu.com/releases/24.04/release/netboot/arm64/grubaa64.efi"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "ubuntu/uefi/kernel",
+        "sourceUrl": "https://cdimage.ubuntu.com/releases/24.04/release/netboot/arm64/linux"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "ubuntu/uefi/initrd",
+        "sourceUrl": "https://cdimage.ubuntu.com/releases/24.04/release/netboot/arm64/initrd"
+      },
+      {
+        "logicalName": "iso",
+        "relativePath": "ubuntu/uefi/live-server.iso",
+        "sourceUrl": "https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.4-live-server-arm64.iso"
+      }
+    ]
+  },
+  {
+    "distro": "fedora",
+    "bootMode": "bios",
+    "arch": "x86_64",
+    "label": "Fedora BIOS",
+    "dhcp": {
+      "bootFilename": "fedora/bios/pxelinux.0",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86 BIOS",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "fedora/bios/pxelinux.0",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "pxelinux",
+        "relativePath": "fedora/bios/pxelinux.0",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/images/pxeboot/pxelinux.0"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "fedora/bios/kernel",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/images/pxeboot/vmlinuz"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "fedora/bios/initrd",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/images/pxeboot/initrd.img"
+      }
+    ]
+  },
+  {
+    "distro": "fedora",
+    "bootMode": "uefi",
+    "arch": "x86_64",
+    "label": "Fedora UEFI",
+    "dhcp": {
+      "bootFilename": "fedora/uefi/shimx64.efi",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86_64 UEFI",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "fedora/uefi/shimx64.efi",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "shim",
+        "relativePath": "fedora/uefi/shimx64.efi",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/EFI/BOOT/BOOTX64.EFI"
+      },
+      {
+        "logicalName": "grub",
+        "relativePath": "fedora/uefi/grubx64.efi",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/EFI/BOOT/grubx64.efi"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "fedora/uefi/kernel",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/images/pxeboot/vmlinuz"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "fedora/uefi/initrd",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/images/pxeboot/initrd.img"
+      }
+    ]
+  },
+  {
+    "distro": "fedora",
+    "bootMode": "uefi",
+    "arch": "aarch64",
+    "label": "Fedora UEFI (aarch64)",
+    "dhcp": {
+      "bootFilename": "fedora/uefi/bootaa64.efi",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "AArch64 UEFI",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "fedora/uefi/bootaa64.efi",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "shim",
+        "relativePath": "fedora/uefi/bootaa64.efi",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/aarch64/os/EFI/BOOT/BOOTAA64.EFI"
+      },
+      {
+        "logicalName": "grub",
+        "relativePath": "fedora/uefi/grubaa64.efi",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/aarch64/os/EFI/BOOT/grubaa64.efi"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "fedora/uefi/kernel",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/aarch64/os/images/pxeboot/vmlinuz"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "fedora/uefi/initrd",
+        "sourceUrl": "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/aarch64/os/images/pxeboot/initrd.img"
+      }
+    ]
+  },
+  {
+    "distro": "arch",
+    "bootMode": "bios",
+    "arch": "x86_64",
+    "label": "Arch Linux BIOS",
+  "dhcp": {
+      "bootFilename": "arch/bios/ipxe-arch.pxe",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86 BIOS",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "arch/bios/ipxe-arch.pxe",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "ipxe",
+        "relativePath": "arch/bios/ipxe-arch.pxe",
+        "sourceUrl": "https://archlinux.org/static/netboot/ipxe-arch.pxe"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "arch/bios/kernel",
+        "sourceUrl": "https://geo.mirror.pkgbuild.com/iso/latest/arch/boot/x86_64/vmlinuz-linux"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "arch/bios/initrd",
+        "sourceUrl": "https://geo.mirror.pkgbuild.com/iso/latest/arch/boot/x86_64/initramfs-linux.img"
+      }
+    ]
+  },
+  {
+    "distro": "arch",
+    "bootMode": "uefi",
+    "arch": "x86_64",
+    "label": "Arch Linux UEFI",
+  "dhcp": {
+      "bootFilename": "arch/uefi/ipxe-arch.efi",
+      "nextServer": "set to the boopa host IP",
+      "architecture": "x86_64 UEFI",
+      "notes": [
+        "Configure next-server to the host running boopa.",
+        "Expose the listed boot filename over TFTP; kernel and initrd are also available over HTTP under /boot/."
+      ],
+      "options": [
+        {
+          "key": "next-server",
+          "value": "server-ip",
+          "description": "IP address of the boopa host"
+        },
+        {
+          "key": "filename",
+          "value": "arch/uefi/ipxe-arch.efi",
+          "description": "Boot file for the selected distro and architecture"
+        }
+      ]
+    },
+    "assets": [
+      {
+        "logicalName": "ipxe",
+        "relativePath": "arch/uefi/ipxe-arch.efi",
+        "sourceUrl": "https://archlinux.org/static/netboot/ipxe-arch.efi"
+      },
+      {
+        "logicalName": "kernel",
+        "relativePath": "arch/uefi/kernel",
+        "sourceUrl": "https://geo.mirror.pkgbuild.com/iso/latest/arch/boot/x86_64/vmlinuz-linux"
+      },
+      {
+        "logicalName": "initrd",
+        "relativePath": "arch/uefi/initrd",
+        "sourceUrl": "https://geo.mirror.pkgbuild.com/iso/latest/arch/boot/x86_64/initramfs-linux.img"
+      }
+    ]
+  }
+]

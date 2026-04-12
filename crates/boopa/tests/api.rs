@@ -8,9 +8,10 @@ use actix_web::{
 };
 use boopa::app_state::AppState;
 use boopa::autoinstall::{default_password_hash, fingerprint_password_hash};
-use boopa::config::Config;
+use boopa::config::{Config, DhcpConfig};
 use boopa::http;
-use boot_recipe::{BootMode, DistroId, get_recipe};
+use boot_recipe::{Architecture, BootMode, DistroId, get_recipe, get_recipe_for};
+use image_cache::storage_relative_path;
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
@@ -20,6 +21,9 @@ fn test_config() -> (tempfile::TempDir, Config) {
         api_bind: ([127, 0, 0, 1], 18080).into(),
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([127, 0, 0, 1], 6969).into(),
+        dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: temp_dir.path().join("data"),
         frontend_dir: temp_dir.path().join("frontend"),
     };
@@ -90,10 +94,21 @@ async fn dhcp_endpoint_returns_both_boot_modes_by_default() {
     assert_eq!(response.status(), StatusCode::OK);
 
     let body = to_bytes(response.into_body()).await.expect("body");
-    let payload = String::from_utf8(body.to_vec()).expect("utf8");
-    assert!(payload.contains("bios"));
-    assert!(payload.contains("uefi"));
-    assert!(payload.contains("iso-url=http://127.0.0.1:18080/boot/ubuntu/uefi/live-server.iso"));
+    let payload: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(payload["runtime"]["mode"], "disabled");
+    assert_eq!(payload["runtime"]["activeLeaseCount"], 0);
+    assert_eq!(payload["bios"]["architecture"], "x86 BIOS");
+    assert_eq!(payload["uefi"]["architecture"], "x86_64 UEFI");
+    assert!(
+        payload["uefi"]["notes"]
+            .as_array()
+            .expect("notes")
+            .iter()
+            .any(|note| note
+                .as_str()
+                .expect("note")
+                .contains("iso-url=http://127.0.0.1:18080/boot/ubuntu/uefi/live-server.iso"))
+    );
 }
 
 #[actix_web::test]
@@ -278,12 +293,73 @@ async fn refresh_cache_skips_redownload_when_manifest_matches_seeded_assets() {
     assert!(!payload.contains(r#""status":"refreshed""#));
 }
 
+#[actix_web::test]
+async fn installer_automation_endpoint_defaults_to_off_and_persists_updates() {
+    let (_temp_dir, config) = test_config();
+    let state = Arc::new(AppState::new(config.clone()).await.expect("state"));
+    let app =
+        test::init_service(App::new().configure(|cfg| http::configure(cfg, state.clone()))).await;
+
+    let response = test::call_service(
+        &app,
+        TestRequest::get()
+            .uri("/api/installer-automation")
+            .to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body()).await.expect("body");
+    let payload: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(payload["ubuntuAutoinstallEnabled"], false);
+    assert_eq!(payload["fedoraKickstartEnabled"], false);
+
+    let response = test::call_service(
+        &app,
+        TestRequest::put()
+            .uri("/api/installer-automation")
+            .insert_header(("content-type", "application/json"))
+            .set_payload(
+                serde_json::json!({
+                    "ubuntuAutoinstallEnabled": true,
+                    "fedoraKickstartEnabled": true
+                })
+                .to_string(),
+            )
+            .to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let persisted = tokio::fs::read(config.installer_automation_path())
+        .await
+        .expect("persisted file");
+    let persisted_json: serde_json::Value = serde_json::from_slice(&persisted).expect("json");
+    assert_eq!(persisted_json["ubuntuAutoinstallEnabled"], true);
+    assert_eq!(persisted_json["fedoraKickstartEnabled"], true);
+
+    let restarted = AppState::new(config).await.expect("restarted state");
+    let restarted_config = restarted.installer_automation_config().await;
+    assert!(restarted_config.ubuntu_autoinstall_enabled);
+    assert!(restarted_config.fedora_kickstart_enabled);
+}
+
 async fn seed_cache_manifest(config: &Config, distro: DistroId) {
     let mut entries = Vec::new();
 
     for mode in [BootMode::Bios, BootMode::Uefi] {
-        for asset in get_recipe(distro, mode).expect("recipe").assets {
-            let path = config.cache_dir().join(&asset.relative_path);
+        let arch = if mode == BootMode::Uefi {
+            config.boot_arch
+        } else {
+            Architecture::X86_64
+        };
+        let recipe = if arch == Architecture::X86_64 {
+            get_recipe(distro, mode).expect("recipe")
+        } else {
+            get_recipe_for(distro, mode, arch).expect("recipe")
+        };
+        for asset in recipe.assets {
+            let storage_path = storage_relative_path(&asset.relative_path, mode, arch);
+            let path = config.cache_dir().join(&storage_path);
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await.expect("parent dir");
             }
@@ -291,7 +367,7 @@ async fn seed_cache_manifest(config: &Config, distro: DistroId) {
             tokio::fs::write(&path, &payload).await.expect("seed asset");
 
             entries.push(serde_json::json!({
-                "relativePath": asset.relative_path,
+                "storagePath": storage_path.to_string_lossy(),
                 "sourceUrl": asset.source_url,
                 "sha256": sha256_hex(&payload),
                 "syncedAt": 1,

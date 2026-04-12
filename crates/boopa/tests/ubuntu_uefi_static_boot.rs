@@ -6,8 +6,14 @@ use actix_web::{
     http::StatusCode,
     test::{self, TestRequest},
 };
-use boopa::{app_state::AppState, config::Config, http, tftp::resolve_request};
-use boot_recipe::DistroId;
+use boopa::{
+    app_state::AppState,
+    config::{Config, DhcpConfig},
+    http,
+    tftp::resolve_request,
+};
+use boot_recipe::{Architecture, BootMode, DistroId};
+use image_cache::storage_relative_path;
 use tempfile::TempDir;
 
 fn test_config(temp_dir: &TempDir) -> Config {
@@ -15,6 +21,9 @@ fn test_config(temp_dir: &TempDir) -> Config {
         api_bind: ([127, 0, 0, 1], 0).into(),
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+        dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: temp_dir.path().join("data"),
         frontend_dir: temp_dir.path().join("frontend"),
     }
@@ -29,7 +38,14 @@ async fn seed_ubuntu_uefi_assets(temp_dir: &TempDir) -> Vec<(&'static str, &'sta
     ];
 
     for (relative_path, bytes) in &assets {
-        let path = temp_dir.path().join("data/cache").join(relative_path);
+        let path = temp_dir
+            .path()
+            .join("data/cache")
+            .join(storage_relative_path(
+                relative_path,
+                BootMode::Uefi,
+                Architecture::X86_64,
+            ));
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await.expect("cache dir");
         }
