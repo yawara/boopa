@@ -34,8 +34,8 @@ _DEFAULT_MANIFEST: dict[str, Any] = {
             "uefiBootFilename": "BOOTAA64.EFI",
             "firmwareCodeCandidates": ["edk2-aarch64-code.fd", "QEMU_EFI.fd"],
             "firmwareVarsCandidates": ["edk2-arm-vars.fd", "QEMU_VARS.fd"],
-            "preferredAccels": ["hvf", "kvm"],
-            "requiresHardwareAcceleration": True,
+            "preferredAccels": ["hvf", "kvm", "tcg"],
+            "requiresHardwareAcceleration": False,
         },
     },
     "targets": {

@@ -87,8 +87,15 @@ def support_status(
         execution_ready = False
         notes.append("BIOS planning is explicit, but live execution is not yet verified on this host")
 
+    if distro == "arch" and boot_mode == "uefi":
+        level = "planned"
+        execution_ready = False
+        notes.append(
+            "Arch UEFI still needs a dedicated boot path; the current firmware-carrier flow reaches the UEFI shell but the official ipxe-arch.efi returns Unsupported when launched from local media"
+        )
+
     if arch == "aarch64":
-        notes.append("aarch64 requires usable hardware acceleration and rejects tcg fallback")
+        notes.append("aarch64 prefers hardware acceleration; tcg fallback is allowed but may be much slower")
 
     if network_mode == "user":
         notes.append("user networking remains a debug/support path and is not boopa-origin DHCP acceptance")
