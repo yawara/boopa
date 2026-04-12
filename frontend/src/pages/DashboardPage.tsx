@@ -119,17 +119,19 @@ export function DashboardPage() {
                 <Typography
                   className="hero-kicker"
                   color="primary.dark"
-                  fontSize="0.75rem"
-                  fontWeight={700}
-                  letterSpacing="0.18em"
-                  textTransform="uppercase"
+                  sx={{
+                    fontSize: "0.75rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.18em",
+                    textTransform: "uppercase",
+                  }}
                 >
                   Trusted LAN Control Plane
                 </Typography>
                 <Typography className="hero-title" component="h1" variant="h4">
                   boopa
                 </Typography>
-                <Typography color="text.secondary" maxWidth={720} variant="h6">
+                <Typography color="text.secondary" sx={{ maxWidth: 720 }} variant="h6">
                   Switch the active distro, inspect authoritative DHCP runtime state, and verify
                   that the next BIOS and UEFI boots have cached assets ready.
                 </Typography>

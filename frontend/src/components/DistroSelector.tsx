@@ -28,11 +28,13 @@ export function DistroSelector({
         <div>
           <Typography
             color="primary.dark"
-            fontSize="0.75rem"
-            fontWeight={700}
-            letterSpacing="0.16em"
-            mb={0.75}
-            textTransform="uppercase"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.16em",
+              mb: 0.75,
+              textTransform: "uppercase",
+            }}
           >
             Active Distribution
           </Typography>
