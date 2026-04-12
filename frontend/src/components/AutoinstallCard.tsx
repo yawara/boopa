@@ -107,18 +107,20 @@ export function AutoinstallCard() {
         <div>
           <Typography
             color="primary.dark"
-            fontSize="0.75rem"
-            fontWeight={700}
-            letterSpacing="0.16em"
-            mb={0.75}
-            textTransform="uppercase"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.16em",
+              mb: 0.75,
+              textTransform: "uppercase",
+            }}
           >
             Autoinstall
           </Typography>
           <Typography component="h2" variant="h5">
             Ubuntu autoinstall defaults
           </Typography>
-          <Typography color="text.secondary" mt={1}>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>
             Save the basic install options the backend will render into
             <Box component="span" sx={{ fontWeight: 700 }}>
               {" "}
@@ -289,14 +291,21 @@ export function AutoinstallCard() {
               <div>
                 <Typography
                   color="primary.light"
-                  fontSize="0.75rem"
-                  fontWeight={700}
-                  letterSpacing="0.16em"
-                  textTransform="uppercase"
+                  sx={{
+                    fontSize: "0.75rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.16em",
+                    textTransform: "uppercase",
+                  }}
                 >
                   YAML Preview
                 </Typography>
-                <Typography color="common.white" component="h3" mt={0.75} variant="h6">
+                <Typography
+                  color="common.white"
+                  component="h3"
+                  sx={{ mt: 0.75 }}
+                  variant="h6"
+                >
                   Rendered user-data
                 </Typography>
               </div>

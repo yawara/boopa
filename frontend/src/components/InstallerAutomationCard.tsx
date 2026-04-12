@@ -61,18 +61,20 @@ export function InstallerAutomationCard() {
         <div>
           <Typography
             color="primary.dark"
-            fontSize="0.75rem"
-            fontWeight={700}
-            letterSpacing="0.16em"
-            mb={0.75}
-            textTransform="uppercase"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.16em",
+              mb: 0.75,
+              textTransform: "uppercase",
+            }}
           >
             Installer Automation
           </Typography>
           <Typography component="h2" variant="h5">
             Installer automation defaults
           </Typography>
-          <Typography color="text.secondary" mt={1}>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>
             Control whether Ubuntu autoinstall and Fedora kickstart are enabled by default for
             generated UEFI boot assets.
           </Typography>

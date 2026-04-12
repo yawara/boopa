@@ -28,7 +28,7 @@ function ModeGuide({ mode, guide }: { mode: string; guide: DhcpGuidance }) {
           <Typography component="h3" variant="h6">
             {mode}
           </Typography>
-          <Typography color="text.secondary" fontWeight={600}>
+          <Typography color="text.secondary" sx={{ fontWeight: 600 }}>
             {guide.architecture}
           </Typography>
         </Box>
@@ -46,26 +46,30 @@ function ModeGuide({ mode, guide }: { mode: string; guide: DhcpGuidance }) {
           <div>
             <Typography
               color="text.secondary"
-              fontSize="0.75rem"
-              fontWeight={700}
-              letterSpacing="0.12em"
-              textTransform="uppercase"
+              sx={{
+                fontSize: "0.75rem",
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+              }}
             >
               Boot filename
             </Typography>
-            <Typography fontWeight={600}>{guide.bootFilename}</Typography>
+            <Typography sx={{ fontWeight: 600 }}>{guide.bootFilename}</Typography>
           </div>
           <div>
             <Typography
               color="text.secondary"
-              fontSize="0.75rem"
-              fontWeight={700}
-              letterSpacing="0.12em"
-              textTransform="uppercase"
+              sx={{
+                fontSize: "0.75rem",
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+              }}
             >
               Next server
             </Typography>
-            <Typography fontWeight={600}>{guide.nextServer}</Typography>
+            <Typography sx={{ fontWeight: 600 }}>{guide.nextServer}</Typography>
           </div>
         </Box>
 
@@ -90,7 +94,7 @@ function ModeGuide({ mode, guide }: { mode: string; guide: DhcpGuidance }) {
               }}
             >
               <Stack spacing={0.75}>
-                <Typography fontWeight={700}>{option.key}</Typography>
+                <Typography sx={{ fontWeight: 700 }}>{option.key}</Typography>
                 <Box
                   component="code"
                   sx={{
@@ -130,7 +134,15 @@ function RuntimeStatusCard({ runtime }: { runtime: DhcpRuntimeStatusResponse }) 
     >
       <Stack spacing={2.5}>
         <div>
-          <Typography color="text.secondary" fontSize="0.75rem" fontWeight={700} letterSpacing="0.12em" textTransform="uppercase">
+          <Typography
+            color="text.secondary"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+            }}
+          >
             DHCP Runtime
           </Typography>
           <Typography component="h3" variant="h6">
@@ -167,10 +179,18 @@ function RuntimeStatusCard({ runtime }: { runtime: DhcpRuntimeStatusResponse }) 
         </Box>
 
         <Stack spacing={1}>
-          <Typography color="text.secondary" fontSize="0.75rem" fontWeight={700} letterSpacing="0.12em" textTransform="uppercase">
+          <Typography
+            color="text.secondary"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+            }}
+          >
             Active Leases
           </Typography>
-          <Typography fontWeight={600}>
+          <Typography sx={{ fontWeight: 600 }}>
             {runtime.activeLeaseCount} active lease{runtime.activeLeaseCount === 1 ? "" : "s"}
           </Typography>
           {leasePreview.length > 0 ? (
@@ -193,10 +213,18 @@ function RuntimeStatusCard({ runtime }: { runtime: DhcpRuntimeStatusResponse }) 
 function RuntimeField({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <Typography color="text.secondary" fontSize="0.75rem" fontWeight={700} letterSpacing="0.12em" textTransform="uppercase">
+      <Typography
+        color="text.secondary"
+        sx={{
+          fontSize: "0.75rem",
+          fontWeight: 700,
+          letterSpacing: "0.12em",
+          textTransform: "uppercase",
+        }}
+      >
         {label}
       </Typography>
-      <Typography fontWeight={600}>{value}</Typography>
+      <Typography sx={{ fontWeight: 600 }}>{value}</Typography>
     </div>
   );
 }
@@ -212,7 +240,7 @@ function LeaseRow({ lease }: { lease: DhcpLeaseSummary }) {
       }}
     >
       <Stack spacing={0.25}>
-        <Typography fontWeight={700}>{lease.ipAddress}</Typography>
+        <Typography sx={{ fontWeight: 700 }}>{lease.ipAddress}</Typography>
         <Typography color="text.secondary" variant="body2">
           {lease.clientMac}
         </Typography>
@@ -228,11 +256,13 @@ export function DhcpGuideCard({ data }: { data: DhcpResponse }) {
         <div>
           <Typography
             color="primary.dark"
-            fontSize="0.75rem"
-            fontWeight={700}
-            letterSpacing="0.16em"
-            mb={0.75}
-            textTransform="uppercase"
+            sx={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.16em",
+              mb: 0.75,
+              textTransform: "uppercase",
+            }}
           >
             DHCP Guide
           </Typography>
