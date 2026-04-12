@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::{Context, anyhow, bail};
+use boot_recipe::Architecture;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -10,6 +11,8 @@ pub struct Config {
     pub tftp_bind: SocketAddr,
     pub tftp_advertise_addr: SocketAddr,
     pub dhcp: DhcpConfig,
+    pub boot_arch: Architecture,
+    pub installer_automation_override: Option<bool>,
     pub data_dir: PathBuf,
     pub frontend_dir: PathBuf,
 }
@@ -33,6 +36,8 @@ impl Config {
             tftp_bind,
             tftp_advertise_addr,
             dhcp: DhcpConfig::from_env(tftp_advertise_addr)?,
+            boot_arch: parse_boot_arch()?,
+            installer_automation_override: parse_installer_automation_override()?,
             data_dir: data_dir_from_env(),
             frontend_dir: env_var("BOOPA_FRONTEND_DIR")
                 .map(PathBuf::from)
@@ -52,6 +57,10 @@ impl Config {
 
     pub fn ubuntu_autoinstall_path(&self) -> PathBuf {
         self.data_dir.join("ubuntu-autoinstall.json")
+    }
+
+    pub fn installer_automation_path(&self) -> PathBuf {
+        self.data_dir.join("installer-automation.json")
     }
 
     pub fn dhcp_leases_path(&self) -> PathBuf {
@@ -84,6 +93,37 @@ impl Config {
 
     pub fn fedora_uefi_kickstart_url(&self) -> String {
         self.guest_boot_url("fedora/uefi/kickstart/ks.cfg")
+    }
+}
+
+fn parse_boot_arch() -> anyhow::Result<Architecture> {
+    match env_var("BOOPA_BOOT_ARCH") {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "x86_64" | "amd64" => Ok(Architecture::X86_64),
+            "aarch64" | "arm64" => Ok(Architecture::Aarch64),
+            other => Err(anyhow!(
+                "unsupported BOOPA_BOOT_ARCH '{}'; expected x86_64 or aarch64",
+                other
+            )),
+        },
+        Err(std::env::VarError::NotPresent) => Ok(Architecture::X86_64),
+        Err(error) => Err(error).context("failed to read BOOPA_BOOT_ARCH"),
+    }
+}
+
+fn parse_installer_automation_override() -> anyhow::Result<Option<bool>> {
+    match env_var("BOOPA_INSTALLER_AUTOMATION_OVERRIDE") {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "" | "persisted" | "auto" => Ok(None),
+            "1" | "true" | "yes" | "on" | "enabled" => Ok(Some(true)),
+            "0" | "false" | "no" | "off" | "disabled" => Ok(Some(false)),
+            other => Err(anyhow!(
+                "unsupported BOOPA_INSTALLER_AUTOMATION_OVERRIDE '{}'; expected on/off/auto",
+                other
+            )),
+        },
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error).context("failed to read BOOPA_INSTALLER_AUTOMATION_OVERRIDE"),
     }
 }
 

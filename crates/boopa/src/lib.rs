@@ -4,6 +4,7 @@ pub mod boot_assets;
 pub mod config;
 pub mod dhcp;
 pub mod http;
+pub mod installer_automation;
 pub mod persistence;
 pub mod tftp;
 

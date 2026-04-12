@@ -4,9 +4,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use boot_recipe::{BootMode, DistroId, get_recipe};
+use boot_recipe::{Architecture, BootMode, DistroId, get_recipe, get_recipe_for};
+use image_cache::storage_relative_path;
 
 use crate::autoinstall::{PersistedUbuntuAutoinstallConfig, render_meta_data, render_user_data};
+use crate::installer_automation::PersistedInstallerAutomationConfig;
 
 const BINARY_CONTENT_TYPE: &str = "application/octet-stream";
 const TEXT_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
@@ -46,6 +48,18 @@ pub enum ResolvedBootAsset {
 pub enum BootAssetTransport {
     Http,
     Tftp,
+}
+
+#[derive(Debug, Clone)]
+pub struct BootAssetResolveRequest<'a> {
+    pub distro: DistroId,
+    pub uefi_arch: Architecture,
+    pub ubuntu_autoinstall: &'a PersistedUbuntuAutoinstallConfig,
+    pub installer_automation: PersistedInstallerAutomationConfig,
+    pub requested_path: &'a str,
+    pub tftp_endpoint: SocketAddr,
+    pub guest_http_base_url: &'a str,
+    pub transport: BootAssetTransport,
 }
 
 impl fmt::Display for BootAssetTransport {
@@ -94,48 +108,65 @@ pub fn resolve_asset(
     guest_http_base_url: &str,
     transport: BootAssetTransport,
 ) -> Option<ResolvedBootAsset> {
-    resolve_asset_with_ubuntu_autoinstall(
+    resolve_asset_with_installer_settings(
         cache_root,
-        distro,
-        &PersistedUbuntuAutoinstallConfig::default(),
-        requested_path,
-        tftp_endpoint,
-        guest_http_base_url,
-        transport,
+        BootAssetResolveRequest {
+            distro,
+            uefi_arch: Architecture::X86_64,
+            ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig::default(),
+            installer_automation: PersistedInstallerAutomationConfig::default(),
+            requested_path,
+            tftp_endpoint,
+            guest_http_base_url,
+            transport,
+        },
     )
 }
 
-pub fn resolve_asset_with_ubuntu_autoinstall(
+pub fn resolve_asset_with_installer_settings(
     cache_root: &Path,
-    distro: DistroId,
-    ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig,
-    requested_path: &str,
-    tftp_endpoint: SocketAddr,
-    guest_http_base_url: &str,
-    transport: BootAssetTransport,
+    request: BootAssetResolveRequest<'_>,
 ) -> Option<ResolvedBootAsset> {
-    let normalized = requested_path.trim_start_matches('/');
+    let normalized = request.requested_path.trim_start_matches('/');
 
     if let Some(asset) = resolve_generated_asset(
-        distro,
-        ubuntu_autoinstall,
+        request.distro,
+        request.uefi_arch,
+        request.ubuntu_autoinstall,
+        &request.installer_automation,
         normalized,
-        tftp_endpoint,
-        guest_http_base_url,
-        transport,
+        request.tftp_endpoint,
+        request.guest_http_base_url,
+        request.transport,
     ) {
         return Some(asset);
     }
 
     [BootMode::Bios, BootMode::Uefi]
         .into_iter()
-        .filter_map(|mode| get_recipe(distro, mode).ok())
-        .flat_map(|recipe| recipe.assets.into_iter())
-        .find_map(|asset| {
-            if asset.relative_path == normalized && asset_is_available_over(transport, normalized) {
+        .filter_map(|mode| {
+            recipe_for(request.distro, mode, request.uefi_arch)
+                .ok()
+                .map(|recipe| (mode, recipe))
+        })
+        .flat_map(|(mode, recipe)| {
+            let arch = if mode == BootMode::Uefi {
+                request.uefi_arch
+            } else {
+                Architecture::X86_64
+            };
+            recipe
+                .assets
+                .into_iter()
+                .map(move |asset| (mode, arch, asset))
+        })
+        .find_map(|(mode, arch, asset)| {
+            if asset.relative_path == normalized
+                && asset_is_available_over(request.transport, normalized)
+            {
                 Some(ResolvedBootAsset::CachedFile {
                     logical_path: asset.relative_path,
-                    local_path: cache_root.join(normalized),
+                    local_path: cache_root.join(storage_relative_path(normalized, mode, arch)),
                     content_type: BINARY_CONTENT_TYPE,
                 })
             } else {
@@ -146,7 +177,9 @@ pub fn resolve_asset_with_ubuntu_autoinstall(
 
 fn resolve_generated_asset(
     distro: DistroId,
+    uefi_arch: Architecture,
     ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig,
+    installer_automation: &PersistedInstallerAutomationConfig,
     normalized: &str,
     tftp_endpoint: SocketAddr,
     guest_http_base_url: &str,
@@ -155,29 +188,53 @@ fn resolve_generated_asset(
     let generated = match distro {
         DistroId::Ubuntu if UBUNTU_UEFI_GRUB_CFG_ALIASES.contains(&normalized) => Some((
             "ubuntu/uefi/grub.cfg",
-            render_ubuntu_uefi_grub_cfg(tftp_endpoint, guest_http_base_url),
+            render_ubuntu_uefi_grub_cfg(
+                tftp_endpoint,
+                guest_http_base_url,
+                installer_automation.ubuntu_autoinstall_enabled,
+            ),
             true,
         )),
-        DistroId::Ubuntu if normalized == UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH => Some((
-            UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH,
-            render_user_data(ubuntu_autoinstall).ok()?,
-            false,
-        )),
-        DistroId::Ubuntu if normalized == UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH => Some((
-            UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH,
-            render_meta_data(ubuntu_autoinstall),
-            false,
-        )),
+        DistroId::Ubuntu
+            if installer_automation.ubuntu_autoinstall_enabled
+                && normalized == UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH =>
+        {
+            Some((
+                UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH,
+                render_user_data(ubuntu_autoinstall).ok()?,
+                false,
+            ))
+        }
+        DistroId::Ubuntu
+            if installer_automation.ubuntu_autoinstall_enabled
+                && normalized == UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH =>
+        {
+            Some((
+                UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH,
+                render_meta_data(ubuntu_autoinstall),
+                false,
+            ))
+        }
         DistroId::Fedora if FEDORA_UEFI_GRUB_CFG_ALIASES.contains(&normalized) => Some((
             "fedora/uefi/grub.cfg",
-            render_fedora_uefi_grub_cfg(tftp_endpoint, guest_http_base_url),
+            render_fedora_uefi_grub_cfg(
+                tftp_endpoint,
+                guest_http_base_url,
+                uefi_arch,
+                installer_automation.fedora_kickstart_enabled,
+            ),
             true,
         )),
-        DistroId::Fedora if normalized == FEDORA_UEFI_KICKSTART_PATH => Some((
-            FEDORA_UEFI_KICKSTART_PATH,
-            render_fedora_uefi_kickstart(),
-            false,
-        )),
+        DistroId::Fedora
+            if installer_automation.fedora_kickstart_enabled
+                && normalized == FEDORA_UEFI_KICKSTART_PATH =>
+        {
+            Some((
+                FEDORA_UEFI_KICKSTART_PATH,
+                render_fedora_uefi_kickstart(),
+                false,
+            ))
+        }
         _ => None,
     }?;
 
@@ -199,18 +256,78 @@ fn asset_is_available_over(transport: BootAssetTransport, path: &str) -> bool {
     )
 }
 
-fn render_ubuntu_uefi_grub_cfg(tftp_endpoint: SocketAddr, guest_http_base_url: &str) -> String {
+fn render_ubuntu_uefi_grub_cfg(
+    tftp_endpoint: SocketAddr,
+    guest_http_base_url: &str,
+    installer_enabled: bool,
+) -> String {
     let autoinstall_seed = format!("{guest_http_base_url}/boot/ubuntu/uefi/autoinstall/");
+    let installer_args = if installer_enabled {
+        format!(" autoinstall 'ds=nocloud-net;s={autoinstall_seed}'")
+    } else {
+        String::new()
+    };
+    let title = if installer_enabled {
+        "boopa ubuntu uefi autoinstall"
+    } else {
+        "boopa ubuntu uefi installer"
+    };
+    let echo = if installer_enabled {
+        "Booting Ubuntu UEFI autoinstall through boopa TFTP"
+    } else {
+        "Booting Ubuntu UEFI installer through boopa TFTP"
+    };
     format!(
-        "set default=0\nset timeout=2\nset pager=1\n\ninsmod efinet\ninsmod net\ninsmod tftp\nnet_bootp\nset root=(tftp,{tftp_endpoint})\n\nmenuentry \"boopa ubuntu uefi autoinstall\" {{\n    echo \"Booting Ubuntu UEFI autoinstall through boopa TFTP\"\n    linux /ubuntu/uefi/kernel ip=dhcp boot=casper iso-url={guest_http_base_url}/boot/ubuntu/uefi/live-server.iso autoinstall 'ds=nocloud-net;s={autoinstall_seed}' console=ttyS0,115200n8 ---\n    initrd /ubuntu/uefi/initrd\n    boot\n}}\n"
+        "set default=0\nset timeout=2\nset pager=1\n\ninsmod efinet\ninsmod net\ninsmod tftp\nnet_bootp\nset root=(tftp,{tftp_endpoint})\n\nmenuentry \"{title}\" {{\n    echo \"{echo}\"\n    linux /ubuntu/uefi/kernel ip=dhcp boot=casper iso-url={guest_http_base_url}/boot/ubuntu/uefi/live-server.iso{installer_args} console=ttyS0,115200n8 ---\n    initrd /ubuntu/uefi/initrd\n    boot\n}}\n"
     )
 }
 
-fn render_fedora_uefi_grub_cfg(tftp_endpoint: SocketAddr, guest_http_base_url: &str) -> String {
+fn render_fedora_uefi_grub_cfg(
+    tftp_endpoint: SocketAddr,
+    guest_http_base_url: &str,
+    arch: Architecture,
+    installer_enabled: bool,
+) -> String {
     let kickstart_url = format!("{guest_http_base_url}/boot/{FEDORA_UEFI_KICKSTART_PATH}");
+    let installer_args = if installer_enabled {
+        format!(" inst.ks={kickstart_url}")
+    } else {
+        String::new()
+    };
+    let title = if installer_enabled {
+        "boopa fedora uefi kickstart"
+    } else {
+        "boopa fedora uefi installer"
+    };
+    let echo = if installer_enabled {
+        "Booting Fedora UEFI Kickstart through boopa TFTP"
+    } else {
+        "Booting Fedora UEFI installer through boopa TFTP"
+    };
+    let kernel_command = if arch == Architecture::Aarch64 {
+        "linux"
+    } else {
+        "linuxefi"
+    };
+    let initrd_command = if arch == Architecture::Aarch64 {
+        "initrd"
+    } else {
+        "initrdefi"
+    };
     format!(
-        "set default=0\nset timeout=2\nset pager=1\n\ninsmod efinet\ninsmod net\ninsmod tftp\nnet_bootp\nset root=(tftp,{tftp_endpoint})\n\nmenuentry \"boopa fedora uefi kickstart\" {{\n    echo \"Booting Fedora UEFI Kickstart through boopa TFTP\"\n    linuxefi /fedora/uefi/kernel ip=dhcp inst.ks={kickstart_url} console=ttyS0,115200n8\n    initrdefi /fedora/uefi/initrd\n    boot\n}}\n"
+        "set default=0\nset timeout=2\nset pager=1\n\ninsmod efinet\ninsmod net\ninsmod tftp\nnet_bootp\nset root=(tftp,{tftp_endpoint})\n\nmenuentry \"{title}\" {{\n    echo \"{echo}\"\n    {kernel_command} /fedora/uefi/kernel ip=dhcp{installer_args} console=ttyS0,115200n8\n    {initrd_command} /fedora/uefi/initrd\n    boot\n}}\n"
     )
+}
+
+fn recipe_for(
+    distro: DistroId,
+    mode: BootMode,
+    uefi_arch: Architecture,
+) -> Result<boot_recipe::RecipeOutput, boot_recipe::RecipeError> {
+    match mode {
+        BootMode::Bios => get_recipe(distro, mode),
+        BootMode::Uefi => get_recipe_for(distro, mode, uefi_arch),
+    }
 }
 
 fn render_fedora_uefi_kickstart() -> String {
@@ -224,14 +341,15 @@ mod tests {
         path::Path,
     };
 
-    use boot_recipe::DistroId;
+    use boot_recipe::{Architecture, DistroId};
 
     use super::{
-        BootAssetTransport, FEDORA_UEFI_KICKSTART_PATH, ResolvedBootAsset,
+        BootAssetResolveRequest, BootAssetTransport, FEDORA_UEFI_KICKSTART_PATH, ResolvedBootAsset,
         UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH, resolve_asset,
-        resolve_asset_with_ubuntu_autoinstall,
+        resolve_asset_with_installer_settings,
     };
     use crate::autoinstall::{PersistedUbuntuAutoinstallConfig, UbuntuStorageLayout};
+    use crate::installer_automation::PersistedInstallerAutomationConfig;
 
     #[test]
     fn resolves_known_asset_path() {
@@ -256,6 +374,10 @@ mod tests {
     #[test]
     fn resolves_generated_ubuntu_uefi_grub_aliases_to_identical_bytes() {
         let endpoint = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)), 16969);
+        let installer_settings = PersistedInstallerAutomationConfig {
+            ubuntu_autoinstall_enabled: true,
+            fedora_kickstart_enabled: false,
+        };
 
         let assets = [
             "ubuntu/uefi/grub.cfg",
@@ -265,13 +387,18 @@ mod tests {
         ]
         .into_iter()
         .map(|path| {
-            resolve_asset(
+            resolve_asset_with_installer_settings(
                 Path::new("/tmp/cache"),
-                DistroId::Ubuntu,
-                path,
-                endpoint,
-                "http://10.0.2.2:18080",
-                BootAssetTransport::Tftp,
+                BootAssetResolveRequest {
+                    distro: DistroId::Ubuntu,
+                    uefi_arch: Architecture::X86_64,
+                    ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig::default(),
+                    installer_automation: installer_settings.clone(),
+                    requested_path: path,
+                    tftp_endpoint: endpoint,
+                    guest_http_base_url: "http://10.0.2.2:18080",
+                    transport: BootAssetTransport::Tftp,
+                },
             )
         })
         .collect::<Option<Vec<_>>>()
@@ -337,26 +464,33 @@ mod tests {
 
     #[test]
     fn ubuntu_autoinstall_seed_assets_are_http_only() {
-        let user_data = resolve_asset_with_ubuntu_autoinstall(
+        let user_data = resolve_asset_with_installer_settings(
             Path::new("/tmp/cache"),
-            DistroId::Ubuntu,
-            &PersistedUbuntuAutoinstallConfig {
-                hostname: "custom-host".to_string(),
-                username: "ubuntu".to_string(),
-                password_hash: PersistedUbuntuAutoinstallConfig::default().password_hash,
-                locale: "ja_JP.UTF-8".to_string(),
-                keyboard_layout: "jp".to_string(),
-                timezone: "Asia/Tokyo".to_string(),
-                storage_layout: UbuntuStorageLayout::Lvm,
-                install_open_ssh: true,
-                allow_password_auth: false,
-                authorized_keys: vec!["ssh-ed25519 AAAA test@example".to_string()],
-                packages: vec!["curl".to_string(), "git".to_string()],
+            BootAssetResolveRequest {
+                distro: DistroId::Ubuntu,
+                uefi_arch: Architecture::X86_64,
+                ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig {
+                    hostname: "custom-host".to_string(),
+                    username: "ubuntu".to_string(),
+                    password_hash: PersistedUbuntuAutoinstallConfig::default().password_hash,
+                    locale: "ja_JP.UTF-8".to_string(),
+                    keyboard_layout: "jp".to_string(),
+                    timezone: "Asia/Tokyo".to_string(),
+                    storage_layout: UbuntuStorageLayout::Lvm,
+                    install_open_ssh: true,
+                    allow_password_auth: false,
+                    authorized_keys: vec!["ssh-ed25519 AAAA test@example".to_string()],
+                    packages: vec!["curl".to_string(), "git".to_string()],
+                },
+                installer_automation: PersistedInstallerAutomationConfig {
+                    ubuntu_autoinstall_enabled: true,
+                    fedora_kickstart_enabled: false,
+                },
+                requested_path: UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH,
+                tftp_endpoint: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 6969),
+                guest_http_base_url: "http://127.0.0.1:8080",
+                transport: BootAssetTransport::Http,
             },
-            UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH,
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 6969),
-            "http://127.0.0.1:8080",
-            BootAssetTransport::Http,
         )
         .expect("user-data");
         assert!(user_data.is_generated());
@@ -384,13 +518,22 @@ mod tests {
     #[test]
     fn resolves_generated_fedora_uefi_grub_and_kickstart() {
         let endpoint = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)), 16969);
-        let grub = resolve_asset(
+        let installer_settings = PersistedInstallerAutomationConfig {
+            ubuntu_autoinstall_enabled: false,
+            fedora_kickstart_enabled: true,
+        };
+        let grub = resolve_asset_with_installer_settings(
             Path::new("/tmp/cache"),
-            DistroId::Fedora,
-            "grub/grub.cfg",
-            endpoint,
-            "http://10.0.2.2:18080",
-            BootAssetTransport::Tftp,
+            BootAssetResolveRequest {
+                distro: DistroId::Fedora,
+                uefi_arch: Architecture::X86_64,
+                ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig::default(),
+                installer_automation: installer_settings.clone(),
+                requested_path: "grub/grub.cfg",
+                tftp_endpoint: endpoint,
+                guest_http_base_url: "http://10.0.2.2:18080",
+                transport: BootAssetTransport::Tftp,
+            },
         )
         .expect("grub");
         assert!(grub.is_generated());
@@ -399,18 +542,24 @@ mod tests {
         let grub_payload =
             String::from_utf8(runtime.block_on(grub.read_bytes()).expect("bytes")).expect("utf8");
         assert!(grub_payload.contains("linuxefi /fedora/uefi/kernel"));
+        assert!(grub_payload.contains("initrdefi /fedora/uefi/initrd"));
         assert!(
             grub_payload
                 .contains("inst.ks=http://10.0.2.2:18080/boot/fedora/uefi/kickstart/ks.cfg")
         );
 
-        let kickstart = resolve_asset(
+        let kickstart = resolve_asset_with_installer_settings(
             Path::new("/tmp/cache"),
-            DistroId::Fedora,
-            FEDORA_UEFI_KICKSTART_PATH,
-            endpoint,
-            "http://10.0.2.2:18080",
-            BootAssetTransport::Http,
+            BootAssetResolveRequest {
+                distro: DistroId::Fedora,
+                uefi_arch: Architecture::X86_64,
+                ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig::default(),
+                installer_automation: installer_settings,
+                requested_path: FEDORA_UEFI_KICKSTART_PATH,
+                tftp_endpoint: endpoint,
+                guest_http_base_url: "http://10.0.2.2:18080",
+                transport: BootAssetTransport::Http,
+            },
         )
         .expect("ks");
         let kickstart_payload =
@@ -419,5 +568,35 @@ mod tests {
         assert!(kickstart_payload.contains("url --url=https://download.fedoraproject.org/pub/fedora/linux/releases/42/Server/x86_64/os/"));
         assert!(kickstart_payload.contains("lang en_US.UTF-8"));
         assert!(kickstart_payload.contains("%packages"));
+    }
+
+    #[test]
+    fn fedora_uefi_aarch64_grub_uses_generic_linux_commands() {
+        let endpoint = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)), 16969);
+        let installer_settings = PersistedInstallerAutomationConfig {
+            ubuntu_autoinstall_enabled: false,
+            fedora_kickstart_enabled: false,
+        };
+        let grub = resolve_asset_with_installer_settings(
+            Path::new("/tmp/cache"),
+            BootAssetResolveRequest {
+                distro: DistroId::Fedora,
+                uefi_arch: Architecture::Aarch64,
+                ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig::default(),
+                installer_automation: installer_settings,
+                requested_path: "fedora/uefi/grub.cfg",
+                tftp_endpoint: endpoint,
+                guest_http_base_url: "http://10.0.2.2:18080",
+                transport: BootAssetTransport::Tftp,
+            },
+        )
+        .expect("grub");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let grub_payload =
+            String::from_utf8(runtime.block_on(grub.read_bytes()).expect("bytes")).expect("utf8");
+        assert!(grub_payload.contains("linux /fedora/uefi/kernel"));
+        assert!(grub_payload.contains("initrd /fedora/uefi/initrd"));
+        assert!(!grub_payload.contains("linuxefi"));
+        assert!(!grub_payload.contains("initrdefi"));
     }
 }

@@ -3,13 +3,22 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def startup_script(boot_mode: str) -> str | None:
+def startup_script(boot_mode: str, boot_filename: str | None) -> str | None:
     if boot_mode != "uefi":
         return None
-    return "fs0:\\EFI\\BOOT\\BOOTX64.EFI\nfs1:\\EFI\\BOOT\\BOOTX64.EFI\n"
+    assert boot_filename is not None
+    return f"fs0:\\EFI\\BOOT\\{boot_filename}\nfs1:\\EFI\\BOOT\\{boot_filename}\n"
 
 
-def boot_media_args(boot_mode: str, lane: str, boot_root: Path, custom_iso: Path | None) -> list[str]:
+def boot_media_args(
+    boot_mode: str,
+    lane: str,
+    boot_root: Path,
+    custom_iso: Path | None,
+    *,
+    arch: str,
+    boot_drive_interface: str,
+) -> list[str]:
     if lane == "custom-image":
         return [
             "-boot",
@@ -22,7 +31,7 @@ def boot_media_args(boot_mode: str, lane: str, boot_root: Path, custom_iso: Path
             "-boot",
             "order=c,menu=off",
             "-drive",
-            f"file=fat:rw:{boot_root},format=raw,if=ide,index=0",
+            f"file=fat:rw:{boot_root},format=raw,if={boot_drive_interface},index=0",
         ]
     return [
         "-boot",

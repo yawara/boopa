@@ -31,8 +31,7 @@ pub async fn refresh_cache(
     let (distro, mode) = payload
         .map(|request| (request.distro, request.mode))
         .unwrap_or((None, None));
-    match state.refresh_cache(distro, mode).await
-    {
+    match state.refresh_cache(distro, mode).await {
         Ok(response) => HttpResponse::Ok().json(response),
         Err(error) => HttpResponse::BadGateway().body(error.to_string()),
     }

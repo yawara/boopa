@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+from . import manifest
+
 
 DEFAULT_IDEAL_MARKERS = {
     ("ubuntu", "uefi"): "Reached target System Initialization|Ubuntu installer|Subiquity|Starting system log daemon",
     ("ubuntu", "bios"): "Booting Ubuntu|Loading kernel|Reached target System Initialization|Subiquity",
     ("fedora", "uefi"): "Reached target System Initialization|Starting Anaconda|anaconda:|Starting Kickstart|Installation complete",
     ("fedora", "bios"): "Starting Anaconda|anaconda:|Loading vmlinuz|PXELINUX|Installation complete",
+    ("arch", "uefi"): "Linux version|:: running early hook|Starting systemd|Arch Linux install medium",
+    ("arch", "bios"): "Linux version|PXELINUX|Arch Linux install medium",
 }
 
 DEFAULT_FALLBACK_MARKERS = (
@@ -13,73 +19,62 @@ DEFAULT_FALLBACK_MARKERS = (
 )
 
 
-def default_timeout(distro: str, boot_mode: str) -> int:
+def default_timeout(distro: str, boot_mode: str, arch: str) -> int:
+    if distro == "arch":
+        return 480 if boot_mode == "uefi" else 300
     if distro == "fedora":
-        return 600 if boot_mode == "uefi" else 300
+        if boot_mode == "uefi":
+            return 720 if arch == "aarch64" else 600
+        return 300
+    if boot_mode == "uefi" and arch == "aarch64":
+        return 240
     return 180
 
 
-def probe_paths(distro: str, boot_mode: str) -> list[str]:
-    if distro == "ubuntu" and boot_mode == "uefi":
-        return [
-            "ubuntu/uefi/grubx64.efi",
-            "ubuntu/uefi/grub.cfg",
-            "ubuntu/uefi/kernel",
-            "ubuntu/uefi/initrd",
-            "ubuntu/uefi/live-server.iso",
-        ]
-    if distro == "ubuntu" and boot_mode == "bios":
-        return [
-            "ubuntu/bios/lpxelinux.0",
-            "ubuntu/bios/kernel",
-            "ubuntu/bios/initrd",
-        ]
-    if distro == "fedora" and boot_mode == "uefi":
-        return [
-            "fedora/uefi/shimx64.efi",
-            "fedora/uefi/grubx64.efi",
-            "fedora/uefi/grub.cfg",
-            "fedora/uefi/kernel",
-            "fedora/uefi/initrd",
-            "fedora/uefi/kickstart/ks.cfg",
-        ]
-    return [
-        "fedora/bios/pxelinux.0",
-        "fedora/bios/kernel",
-        "fedora/bios/initrd",
-    ]
+def probe_paths(
+    repo_root: Path,
+    distro: str,
+    boot_mode: str,
+    arch: str,
+    installer_automation: str,
+) -> list[str]:
+    data, _ = manifest.load_manifest(repo_root)
+    return manifest.probe_paths(
+        data,
+        distro=distro,
+        boot_mode=boot_mode,
+        arch=arch,
+        installer_automation=installer_automation,
+    )
 
 
-def boot_sync_paths(distro: str, boot_mode: str) -> list[str]:
-    if boot_mode != "uefi":
-        return []
-    if distro == "ubuntu":
-        return [
-            "ubuntu/uefi/grubx64.efi",
-            "ubuntu/uefi/grub.cfg",
-        ]
-    return [
-        "fedora/uefi/shimx64.efi",
-        "fedora/uefi/grubx64.efi",
-        "fedora/uefi/grub.cfg",
-    ]
+def boot_sync_paths(repo_root: Path, distro: str, boot_mode: str, arch: str) -> list[str]:
+    data, _ = manifest.load_manifest(repo_root)
+    return manifest.boot_sync_paths(data, distro=distro, boot_mode=boot_mode, arch=arch)
 
 
-def bootloader_seed_name(distro: str, boot_mode: str) -> str | None:
-    if boot_mode == "uefi":
-        return "grubx64.efi" if distro == "ubuntu" else "shimx64.efi"
-    return None
+def bootloader_seed_name(repo_root: Path, distro: str, boot_mode: str, arch: str) -> str | None:
+    data, _ = manifest.load_manifest(repo_root)
+    return manifest.bootloader_seed_name(data, distro=distro, boot_mode=boot_mode, arch=arch)
 
 
-def http_evidence_path(distro: str, boot_mode: str) -> str | None:
-    if boot_mode != "uefi":
-        return None
-    if distro == "ubuntu":
-        return "ubuntu/uefi/live-server.iso"
-    return "fedora/uefi/kickstart/ks.cfg"
+def http_evidence_path(
+    repo_root: Path,
+    distro: str,
+    boot_mode: str,
+    arch: str,
+    installer_automation: str,
+) -> str | None:
+    data, _ = manifest.load_manifest(repo_root)
+    return manifest.http_evidence_path(
+        data,
+        distro=distro,
+        boot_mode=boot_mode,
+        arch=arch,
+        installer_automation=installer_automation,
+    )
 
 
-def title(distro: str, boot_mode: str, lane: str) -> str:
-    if lane == "custom-image":
-        return "Ubuntu UEFI custom-image smoke"
-    return f"{distro} {boot_mode} smoke"
+def title(repo_root: Path, distro: str, boot_mode: str, lane: str, arch: str) -> str:
+    data, _ = manifest.load_manifest(repo_root)
+    return manifest.title(data, distro=distro, boot_mode=boot_mode, lane=lane, arch=arch)

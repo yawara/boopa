@@ -104,6 +104,11 @@ export interface ValidationErrorResponse {
   fieldErrors: Record<string, string>;
 }
 
+export interface InstallerAutomationResponse {
+  ubuntuAutoinstallEnabled: boolean;
+  fedoraKickstartEnabled: boolean;
+}
+
 const apiBaseUrl =
   typeof globalThis.location?.origin === "string"
     ? new URL("/api/", globalThis.location.origin).toString()
@@ -112,7 +117,7 @@ const apiBaseUrl =
 export const networkBootApi = createApi({
   reducerPath: "networkBootApi",
   baseQuery: fetchBaseQuery({ baseUrl: apiBaseUrl }),
-  tagTypes: ["Distros", "Dhcp", "Cache", "Autoinstall"],
+  tagTypes: ["Distros", "Dhcp", "Cache", "Autoinstall", "InstallerAutomation"],
   endpoints: (builder) => ({
     getDistros: builder.query<DistrosResponse, void>({
       query: () => "distros",
@@ -129,6 +134,10 @@ export const networkBootApi = createApi({
     getUbuntuAutoinstall: builder.query<UbuntuAutoinstallResponse, void>({
       query: () => "autoinstall/ubuntu",
       providesTags: ["Autoinstall"],
+    }),
+    getInstallerAutomation: builder.query<InstallerAutomationResponse, void>({
+      query: () => "installer-automation",
+      providesTags: ["InstallerAutomation"],
     }),
     setSelection: builder.mutation<SelectionResponse, DistroId>({
       query: (distro) => ({
@@ -157,6 +166,17 @@ export const networkBootApi = createApi({
       }),
       invalidatesTags: ["Autoinstall"],
     }),
+    setInstallerAutomation: builder.mutation<
+      InstallerAutomationResponse,
+      InstallerAutomationResponse
+    >({
+      query: (body) => ({
+        url: "installer-automation",
+        method: "PUT",
+        body,
+      }),
+      invalidatesTags: ["InstallerAutomation"],
+    }),
   }),
 });
 
@@ -164,8 +184,10 @@ export const {
   useGetCacheQuery,
   useGetDhcpQuery,
   useGetDistrosQuery,
+  useGetInstallerAutomationQuery,
   useGetUbuntuAutoinstallQuery,
   useRefreshCacheMutation,
+  useSetInstallerAutomationMutation,
   useSetSelectionMutation,
   useSetUbuntuAutoinstallMutation,
 } = networkBootApi;

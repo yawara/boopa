@@ -11,12 +11,23 @@ use boopa::{
     config::{Config, DhcpConfig},
     http,
 };
-use boot_recipe::DistroId;
+use boot_recipe::{Architecture, BootMode, DistroId};
+use image_cache::storage_relative_path;
 
 #[actix_web::test]
 async fn serves_boot_asset_when_cached() {
     let tempdir = tempfile::tempdir().expect("tempdir");
-    let cache_dir = tempdir.path().join("data/cache/ubuntu/bios");
+    let cache_dir = tempdir
+        .path()
+        .join("data/cache")
+        .join(storage_relative_path(
+            "ubuntu/bios/kernel",
+            BootMode::Bios,
+            Architecture::X86_64,
+        ))
+        .parent()
+        .expect("cache dir")
+        .to_path_buf();
     tokio::fs::create_dir_all(&cache_dir)
         .await
         .expect("cache dir");
@@ -29,6 +40,8 @@ async fn serves_boot_asset_when_cached() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([127, 0, 0, 1], 6969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -55,6 +68,8 @@ async fn serves_generated_grub_config_for_ubuntu_uefi() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -77,9 +92,9 @@ async fn serves_generated_grub_config_for_ubuntu_uefi() {
     assert!(payload.contains("/ubuntu/uefi/kernel"));
     assert!(payload.contains("boot=casper"));
     assert!(payload.contains("iso-url=http://10.0.2.2:18080/boot/ubuntu/uefi/live-server.iso"));
-    assert!(payload.contains("autoinstall"));
+    assert!(!payload.contains("autoinstall"));
     assert!(
-        payload.contains("ds=nocloud-net;s=http://10.0.2.2:18080/boot/ubuntu/uefi/autoinstall/")
+        !payload.contains("ds=nocloud-net;s=http://10.0.2.2:18080/boot/ubuntu/uefi/autoinstall/")
     );
 }
 
@@ -91,6 +106,8 @@ async fn rejects_generated_grub_config_when_selected_distro_is_not_ubuntu() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: Some(true),
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -116,7 +133,17 @@ async fn rejects_generated_grub_config_when_selected_distro_is_not_ubuntu() {
 #[actix_web::test]
 async fn serves_cached_live_server_iso_over_http() {
     let tempdir = tempfile::tempdir().expect("tempdir");
-    let cache_dir = tempdir.path().join("data/cache/ubuntu/uefi");
+    let cache_dir = tempdir
+        .path()
+        .join("data/cache")
+        .join(storage_relative_path(
+            "ubuntu/uefi/live-server.iso",
+            BootMode::Uefi,
+            Architecture::X86_64,
+        ))
+        .parent()
+        .expect("cache dir")
+        .to_path_buf();
     tokio::fs::create_dir_all(&cache_dir)
         .await
         .expect("cache dir");
@@ -129,6 +156,8 @@ async fn serves_cached_live_server_iso_over_http() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: Some(true),
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -157,6 +186,8 @@ async fn serves_generated_ubuntu_autoinstall_seed_files_over_http() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: Some(true),
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -199,6 +230,8 @@ async fn generated_ubuntu_autoinstall_seed_reflects_saved_config() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: Some(true),
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -250,6 +283,8 @@ async fn serves_generated_fedora_kickstart_and_grub_over_http() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: Some(true),
         data_dir: tempdir.path().join("data"),
         frontend_dir: tempdir.path().join("frontend"),
     };
@@ -272,6 +307,7 @@ async fn serves_generated_fedora_kickstart_and_grub_over_http() {
     let grub_body = to_bytes(grub_response.into_body()).await.expect("body");
     let grub_payload = String::from_utf8(grub_body.to_vec()).expect("utf8");
     assert!(grub_payload.contains("linuxefi /fedora/uefi/kernel"));
+    assert!(grub_payload.contains("initrdefi /fedora/uefi/initrd"));
     assert!(
         grub_payload.contains("inst.ks=http://10.0.2.2:18080/boot/fedora/uefi/kickstart/ks.cfg")
     );
@@ -292,6 +328,43 @@ async fn serves_generated_fedora_kickstart_and_grub_over_http() {
 }
 
 #[actix_web::test]
+async fn serves_generated_fedora_aarch64_grub_over_http() {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        api_bind: ([127, 0, 0, 1], 18080).into(),
+        tftp_bind: ([127, 0, 0, 1], 0).into(),
+        tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
+        dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::Aarch64,
+        installer_automation_override: Some(true),
+        data_dir: tempdir.path().join("data"),
+        frontend_dir: tempdir.path().join("frontend"),
+    };
+    let state = Arc::new(AppState::new(config).await.expect("state"));
+    state
+        .set_selected_distro(DistroId::Fedora)
+        .await
+        .expect("set distro");
+    let app =
+        test::init_service(App::new().configure(|cfg| http::configure(cfg, state.clone()))).await;
+
+    let grub_response = test::call_service(
+        &app,
+        TestRequest::get()
+            .uri("/boot/fedora/uefi/grub.cfg")
+            .to_request(),
+    )
+    .await;
+    assert_eq!(grub_response.status(), StatusCode::OK);
+    let grub_body = to_bytes(grub_response.into_body()).await.expect("body");
+    let grub_payload = String::from_utf8(grub_body.to_vec()).expect("utf8");
+    assert!(grub_payload.contains("linux /fedora/uefi/kernel"));
+    assert!(grub_payload.contains("initrd /fedora/uefi/initrd"));
+    assert!(!grub_payload.contains("linuxefi"));
+    assert!(!grub_payload.contains("initrdefi"));
+}
+
+#[actix_web::test]
 async fn serves_built_frontend_index_for_spa_routes() {
     let tempdir = tempfile::tempdir().expect("tempdir");
     let frontend_dir = tempdir.path().join("frontend");
@@ -307,6 +380,8 @@ async fn serves_built_frontend_index_for_spa_routes() {
         tftp_bind: ([127, 0, 0, 1], 0).into(),
         tftp_advertise_addr: ([10, 0, 2, 2], 16969).into(),
         dhcp: DhcpConfig::default(),
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: tempdir.path().join("data"),
         frontend_dir,
     };

@@ -24,6 +24,8 @@ fn authoritative_config(temp_dir: &tempfile::TempDir) -> Config {
                 server_ip: Ipv4Addr::new(10, 0, 2, 2),
             }),
         },
+        boot_arch: boot_recipe::Architecture::X86_64,
+        installer_automation_override: None,
         data_dir: temp_dir.path().join("data"),
         frontend_dir: temp_dir.path().join("frontend"),
     }

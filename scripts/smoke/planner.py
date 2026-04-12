@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import boot_modes, lanes, networks, support_matrix, targets
+from . import boot_modes, lanes, manifest, networks, support_matrix, targets
 from .models import ArtifactSpec, CommandSpec, SmokeError, SmokePlan, SmokeRequest
 
 
@@ -20,10 +20,6 @@ def _env_int(name: str, default: int) -> int:
     if value is None or value == "":
         return default
     return int(value)
-
-
-def _env_boolish(name: str, default: str = "0") -> str:
-    return os.environ.get(name, default)
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -65,6 +61,17 @@ def _resolve_work_root(repo_root: Path) -> Path:
 
 
 def _supported_accelerators(qemu_bin: str) -> set[str]:
+    override = os.environ.get("SMOKE_ACCEL_PROBE_OVERRIDE")
+    if override is not None:
+        normalized = override.strip().lower()
+        if normalized in {"", "none"}:
+            return set()
+        return {
+            item.strip()
+            for item in normalized.split(",")
+            if item.strip()
+        }
+
     resolved = shutil.which(qemu_bin) or qemu_bin
     result = subprocess.run(
         [resolved, "-accel", "help"],
@@ -81,26 +88,56 @@ def _supported_accelerators(qemu_bin: str) -> set[str]:
     }
 
 
-def _resolve_qemu_accel(qemu_bin: str) -> str:
-    configured = os.environ.get("SMOKE_QEMU_ACCEL")
+def _resolve_qemu_binary(profile: dict[str, object]) -> str:
+    configured = os.environ.get("QEMU_BIN")
     if configured:
         return configured
+    return str(profile["qemuBin"])
 
+
+def _resolve_qemu_accel(
+    qemu_bin: str,
+    profile: dict[str, object],
+    *,
+    dry_run: bool,
+) -> str:
+    configured = os.environ.get("SMOKE_QEMU_ACCEL")
+    probe_override = os.environ.get("SMOKE_ACCEL_PROBE_OVERRIDE")
     supported = _supported_accelerators(qemu_bin)
-    if "hvf" in supported:
-        return "hvf"
+    preferred = [str(item) for item in profile["preferredAccels"]]
+    requires_hardware = bool(profile.get("requiresHardwareAcceleration", False))
+
+    if configured:
+        if requires_hardware and configured == "tcg":
+            raise SmokeError("aarch64 smoke requires hardware acceleration; tcg is not allowed")
+        if supported and configured not in supported:
+            raise SmokeError(f"{qemu_bin} does not support requested accelerator {configured}")
+        return configured
+
+    for candidate in preferred:
+        if candidate in supported:
+            if requires_hardware and candidate == "tcg":
+                break
+            return candidate
+
+    if requires_hardware:
+        if dry_run and not supported and probe_override is None:
+            return preferred[0]
+        raise SmokeError(
+            f"aarch64 smoke requires hardware acceleration; {qemu_bin} advertised {sorted(supported) or ['none']}"
+        )
     return "tcg"
 
 
-def _resolve_firmware_paths(request: SmokeRequest) -> tuple[Path | None, Path | None]:
+def _resolve_firmware_paths(request: SmokeRequest, profile: dict[str, object]) -> tuple[Path | None, Path | None]:
     code = os.environ.get("QEMU_FIRMWARE_CODE")
     vars_path = os.environ.get("QEMU_FIRMWARE_VARS")
     if not boot_modes.requires_firmware(request.boot_mode):
         return None, None
     if request.dry_run:
         return (
-            Path(code) if code else request.run_dir / "dry-run-firmware-code.fd",
-            Path(vars_path) if vars_path else request.run_dir / "dry-run-firmware-vars.fd",
+            Path(code) if code else request.run_dir / f"dry-run-{request.arch}-firmware-code.fd",
+            Path(vars_path) if vars_path else request.run_dir / f"dry-run-{request.arch}-firmware-vars.fd",
         )
 
     if code and vars_path:
@@ -117,19 +154,31 @@ def _resolve_firmware_paths(request: SmokeRequest) -> tuple[Path | None, Path | 
             text=True,
         )
         if brew_prefix.returncode == 0:
-            prefix = Path(brew_prefix.stdout.strip()) / "share" / "qemu"
-            candidates.append(prefix)
+            candidates.append(Path(brew_prefix.stdout.strip()) / "share" / "qemu")
     candidates.append(qemu_path.parent.parent / "share" / "qemu")
+
+    code_names = [str(item) for item in profile["firmwareCodeCandidates"]]
+    vars_names = [str(item) for item in profile["firmwareVarsCandidates"]]
     for directory in candidates:
-        code_candidate = directory / "edk2-x86_64-code.fd"
-        vars_candidate = directory / "edk2-i386-vars.fd"
-        if code_candidate.is_file() and vars_candidate.is_file():
-            return code_candidate, vars_candidate
+        for code_name in code_names:
+            for vars_name in vars_names:
+                code_candidate = directory / code_name
+                vars_candidate = directory / vars_name
+                if code_candidate.is_file() and vars_candidate.is_file():
+                    return code_candidate, vars_candidate
 
     raise SmokeError(
-        "unable to locate edk2-x86_64-code.fd and edk2-i386-vars.fd; "
-        "set QEMU_FIRMWARE_CODE and QEMU_FIRMWARE_VARS explicitly"
+        f"unable to locate firmware for {request.arch}; set QEMU_FIRMWARE_CODE and QEMU_FIRMWARE_VARS explicitly"
     )
+
+
+def _normalize_installer_override(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized in {"inherit", "default", "persisted", ""}:
+        return "persisted"
+    if normalized in {"on", "off"}:
+        return normalized
+    raise SmokeError("installer automation override must be persisted, on, or off")
 
 
 def build_request(
@@ -138,12 +187,16 @@ def build_request(
     distro: str,
     boot_mode: str,
     lane: str,
+    arch: str,
     network_mode: str,
+    installer_automation_override: str,
     dry_run: bool,
 ) -> SmokeRequest:
     repo_root = _repo_root()
+    manifest_data, manifest_source = manifest.load_manifest(repo_root)
+    arch_profile = manifest.arch_profile(manifest_data, arch)
     timestamp = os.environ.get("SMOKE_TIMESTAMP", _timestamp())
-    target_name = os.environ.get("SMOKE_TARGET_NAME", f"{distro}-{boot_mode}")
+    target_name = os.environ.get("SMOKE_TARGET_NAME", f"{distro}-{boot_mode}-{arch}")
     if lane == "custom-image":
         target_name = os.environ.get("SMOKE_TARGET_NAME", "ubuntu-custom-image")
 
@@ -153,9 +206,27 @@ def build_request(
     boot_root = run_dir / "boot-root"
     log_dir = run_dir / "logs"
     source_data_dir = _resolve_source_data_dir(repo_root)
-    cache_source_dir = source_data_dir / "cache" / distro / boot_mode
+    cache_source_dir = (
+        source_data_dir / "cache" / distro / boot_mode / arch
+        if boot_mode == "uefi"
+        else source_data_dir / "cache" / distro / boot_mode
+    )
 
-    support = support_matrix.support_status(distro, boot_mode, lane, network_mode)
+    installer_override = _normalize_installer_override(installer_automation_override)
+    qemu_bin = _resolve_qemu_binary(arch_profile)
+    qemu_accel = _resolve_qemu_accel(qemu_bin, arch_profile, dry_run=dry_run)
+    support = support_matrix.support_status(
+        repo_root=repo_root,
+        distro=distro,
+        boot_mode=boot_mode,
+        lane=lane,
+        network_mode=network_mode,
+        arch=arch,
+        qemu_accel=qemu_accel,
+    )
+    effective_installer = "off" if installer_override == "persisted" else installer_override
+    installer_source = "persisted" if installer_override == "persisted" else "override"
+    uefi_boot_filename = str(arch_profile["uefiBootFilename"]) if boot_mode == "uefi" else None
 
     request = SmokeRequest(
         repo_root=repo_root,
@@ -163,15 +234,21 @@ def build_request(
         distro=distro,
         boot_mode=boot_mode,
         lane=lane,
+        arch=arch,
         network_mode=network_mode,
+        installer_automation_override=installer_override,
         dry_run=dry_run,
         interactive=_detect_interactive(dry_run),
+        manifest_source=manifest_source,
         qemu_display=os.environ.get("SMOKE_QEMU_DISPLAY", "default"),
-        qemu_bin=os.environ.get("QEMU_BIN", "qemu-system-x86_64"),
-        qemu_accel=_resolve_qemu_accel(os.environ.get("QEMU_BIN", "qemu-system-x86_64")),
+        qemu_bin=qemu_bin,
+        qemu_machine=str(arch_profile["qemuMachine"]),
+        network_device=str(arch_profile["networkDevice"]),
+        uefi_boot_drive_interface=str(arch_profile["uefiBootDriveInterface"]),
+        qemu_accel=qemu_accel,
         ram_mb=_env_int("RAM_MB", 8192),
         system_disk_gb=_env_int("SYSTEM_DISK_GB", 32),
-        timeout_secs=_env_int("SMOKE_TIMEOUT_SECS", targets.default_timeout(distro, boot_mode)),
+        timeout_secs=_env_int("SMOKE_TIMEOUT_SECS", targets.default_timeout(distro, boot_mode, arch)),
         timestamp=timestamp,
         work_root=work_root,
         run_dir=run_dir,
@@ -222,13 +299,22 @@ def build_request(
         custom_image_output_iso=Path(os.environ["CUSTOM_IMAGE_OUTPUT_ISO"]) if os.environ.get("CUSTOM_IMAGE_OUTPUT_ISO") else None,
         firmware_code=None,
         firmware_vars=None,
+        uefi_boot_filename=uefi_boot_filename,
+        installer_automation_default="off",
+        effective_installer_automation=effective_installer,
         ideal_markers=targets.DEFAULT_IDEAL_MARKERS[(distro, boot_mode)],
         fallback_markers=targets.DEFAULT_FALLBACK_MARKERS,
         support=support,
     )
 
-    firmware_code, firmware_vars = _resolve_firmware_paths(request)
-    return SmokeRequest(**{**request.__dict__, "firmware_code": firmware_code, "firmware_vars": firmware_vars})
+    firmware_code, firmware_vars = _resolve_firmware_paths(request, arch_profile)
+    return SmokeRequest(
+        **{
+            **request.__dict__,
+            "firmware_code": firmware_code,
+            "firmware_vars": firmware_vars,
+        }
+    )
 
 
 def build_plan(request: SmokeRequest) -> SmokePlan:
@@ -237,12 +323,14 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
         request.lane,
         request.boot_root,
         request.custom_image_output_iso,
+        arch=request.arch,
+        boot_drive_interface=request.uefi_boot_drive_interface,
     )
     network_args = networks.qemu_network_args(request)
     qemu_args = [
         request.qemu_bin,
         "-machine",
-        "q35",
+        request.qemu_machine,
         "-accel",
         request.qemu_accel,
         "-m",
@@ -253,11 +341,16 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
         "none",
         "-serial",
         "stdio" if request.interactive else f"file:{request.serial_log}",
-        "-debugcon",
-        f"file:{request.debug_log}",
-        "-global",
-        "isa-debugcon.iobase=0x402",
     ]
+    if request.arch == "x86_64":
+        qemu_args.extend(
+            [
+                "-debugcon",
+                f"file:{request.debug_log}",
+                "-global",
+                "isa-debugcon.iobase=0x402",
+            ]
+        )
     if boot_modes.requires_firmware(request.boot_mode):
         qemu_args.extend(
             [
@@ -294,7 +387,12 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
             f"BOOPA_TFTP_ADVERTISE_ADDR={request.guest_host_ip}:{request.tftp_port}",
             f"BOOPA_DATA_DIR={request.service_data_dir}",
             f"BOOPA_FRONTEND_DIR={request.frontend_dir}",
+            f"BOOPA_BOOT_ARCH={request.arch}",
         ]
+        if request.installer_automation_override != "persisted":
+            backend_env.append(
+                f"BOOPA_INSTALLER_AUTOMATION_OVERRIDE={request.installer_automation_override}"
+            )
         if request.network_mode in {"vmnet-host", "vde"} and request.dhcp_upstream_port is not None:
             backend_env.extend(
                 [
@@ -340,8 +438,22 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
             ),
         )
 
-    probe_paths = targets.probe_paths(request.distro, request.boot_mode) if request.lane == "backend" else []
-    boot_sync_paths = targets.boot_sync_paths(request.distro, request.boot_mode) if request.lane == "backend" else []
+    probe_paths = (
+        targets.probe_paths(
+            request.repo_root,
+            request.distro,
+            request.boot_mode,
+            request.arch,
+            request.effective_installer_automation,
+        )
+        if request.lane == "backend"
+        else []
+    )
+    boot_sync_paths = (
+        targets.boot_sync_paths(request.repo_root, request.distro, request.boot_mode, request.arch)
+        if request.lane == "backend"
+        else []
+    )
     artifacts = [
         ArtifactSpec(str(request.run_dir), "per-run workspace"),
         ArtifactSpec(str(request.system_disk_path), "installer disk image"),
@@ -363,10 +475,14 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
             artifacts.append(ArtifactSpec(helper.command.log_path, f"{helper.name} command log"))
 
     summary_lines = [
-        f"Smoke target: {targets.title(request.distro, request.boot_mode, request.lane)}",
+        f"Smoke target: {targets.title(request.repo_root, request.distro, request.boot_mode, request.lane, request.arch)}",
         f"Run dir: {request.run_dir}",
         f"Support level: {request.support.level}",
         f"Network mode: {request.network_mode}",
+        f"Arch: {request.arch}",
+        f"Acceleration: {request.qemu_accel}",
+        f"Installer automation: {request.effective_installer_automation} ({request.installer_automation_override})",
+        f"Manifest: {request.manifest_source}",
         f"Mode: {'dry-run' if request.dry_run else 'interactive' if request.interactive else 'headless'}",
     ]
     if request.lane == "backend":
@@ -387,7 +503,7 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
 
     return SmokePlan(
         request=request,
-        title=targets.title(request.distro, request.boot_mode, request.lane),
+        title=targets.title(request.repo_root, request.distro, request.boot_mode, request.lane, request.arch),
         summary_lines=summary_lines,
         support=request.support,
         inputs=[
@@ -395,6 +511,8 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
             f"boot_mode={request.boot_mode}",
             f"lane={request.lane}",
             f"network_mode={request.network_mode}",
+            f"arch={request.arch}",
+            f"installerAutomation={request.effective_installer_automation}",
         ],
         side_effects=lanes.lane_side_effects(request),
         artifacts=artifacts,
@@ -404,11 +522,17 @@ def build_plan(request: SmokeRequest) -> SmokePlan:
         probe_paths=probe_paths,
         boot_sync_paths=boot_sync_paths,
         bootloader_seed_path=(
-            str(request.cache_source_dir / targets.bootloader_seed_name(request.distro, request.boot_mode))
-            if targets.bootloader_seed_name(request.distro, request.boot_mode)
+            str(request.cache_source_dir / targets.bootloader_seed_name(request.repo_root, request.distro, request.boot_mode, request.arch))
+            if targets.bootloader_seed_name(request.repo_root, request.distro, request.boot_mode, request.arch)
             else None
         ),
-        startup_script=boot_modes.startup_script(request.boot_mode),
-        http_evidence_path=targets.http_evidence_path(request.distro, request.boot_mode),
+        startup_script=boot_modes.startup_script(request.boot_mode, request.uefi_boot_filename),
+        http_evidence_path=targets.http_evidence_path(
+            request.repo_root,
+            request.distro,
+            request.boot_mode,
+            request.arch,
+            request.effective_installer_automation,
+        ),
         structured_notes=request.support.notes,
     )

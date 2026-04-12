@@ -7,7 +7,12 @@ from .models import CommandSpec, HelperSpec, SmokeRequest
 
 def qemu_network_args(request: SmokeRequest) -> list[str]:
     if request.network_mode == "user":
-        return ["-netdev", "user,id=net0,ipv6=off", "-device", "e1000,netdev=net0"]
+        return [
+            "-netdev",
+            "user,id=net0,ipv6=off",
+            "-device",
+            f"{request.network_device},netdev=net0",
+        ]
     if request.network_mode == "vmnet-host":
         return [
             "-netdev",
@@ -17,13 +22,13 @@ def qemu_network_args(request: SmokeRequest) -> list[str]:
             f"end-address={request.vmnet_end_address},"
             f"subnet-mask={request.vmnet_subnet_mask}",
             "-device",
-            "e1000,netdev=net0",
+            f"{request.network_device},netdev=net0",
         ]
     return [
         "-netdev",
         f"vde,id=net0,sock={request.vde_switch_dir}",
         "-device",
-        "e1000,netdev=net0",
+        f"{request.network_device},netdev=net0",
     ]
 
 

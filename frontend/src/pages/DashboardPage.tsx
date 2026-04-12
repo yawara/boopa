@@ -11,6 +11,7 @@ import { DistroSelector } from "../components/DistroSelector";
 import { AutoinstallCard } from "../components/AutoinstallCard";
 import { CacheStatusCard } from "../components/CacheStatusCard";
 import { DhcpGuideCard } from "../components/DhcpGuideCard";
+import { InstallerAutomationCard } from "../components/InstallerAutomationCard";
 import boopaLogo from "../assets/boopa-logo.png";
 import {
   useGetCacheQuery,
@@ -86,6 +87,8 @@ export function DashboardPage() {
             <Typography variant="h6">Loading DHCP guidance...</Typography>
           </Paper>
         )}
+
+        <InstallerAutomationCard />
 
         {selected === "ubuntu" ? <AutoinstallCard /> : null}
       </>

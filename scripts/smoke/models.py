@@ -46,11 +46,17 @@ class SmokeRequest:
     distro: str
     boot_mode: str
     lane: str
+    arch: str
     network_mode: str
+    installer_automation_override: str
     dry_run: bool
     interactive: bool
+    manifest_source: str
     qemu_display: str
     qemu_bin: str
+    qemu_machine: str
+    network_device: str
+    uefi_boot_drive_interface: str
     qemu_accel: str
     ram_mb: int
     system_disk_gb: int
@@ -102,6 +108,9 @@ class SmokeRequest:
     custom_image_output_iso: Path | None = None
     firmware_code: Path | None = None
     firmware_vars: Path | None = None
+    uefi_boot_filename: str | None = None
+    installer_automation_default: str = "off"
+    effective_installer_automation: str = "off"
     ideal_markers: str = ""
     fallback_markers: str = ""
     support: SupportStatus | None = None

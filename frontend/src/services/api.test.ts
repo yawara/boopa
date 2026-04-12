@@ -45,4 +45,26 @@ describe("networkBootApi", () => {
     expect(request.method).toBe("PUT");
     await expect(request.text()).resolves.toBe(JSON.stringify({ distro: "fedora" }));
   });
+
+  it("loads installer automation defaults from the backend contract", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ubuntuAutoinstallEnabled: false,
+          fedoraKickstartEnabled: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+    const store = createTestStore();
+    const result = await store.dispatch(
+      networkBootApi.endpoints.getInstallerAutomation.initiate(),
+    );
+    const [request] = fetchMock.mock.calls[0] as [Request];
+
+    expect(result.data?.fedoraKickstartEnabled).toBe(true);
+    expect(request.url).toContain("/api/installer-automation");
+  });
 });

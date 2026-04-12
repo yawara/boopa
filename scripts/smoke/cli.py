@@ -10,9 +10,16 @@ from .planner import build_plan, build_request
 
 
 def _common_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--distro", choices=["ubuntu", "fedora"], default="ubuntu")
+    parser.add_argument("--distro", choices=["ubuntu", "fedora", "arch"], default="ubuntu")
     parser.add_argument("--boot-mode", choices=["uefi", "bios"], default="uefi")
+    parser.add_argument("--arch", choices=["x86_64", "aarch64"], default="x86_64")
     parser.add_argument("--network-mode", choices=["user", "vmnet-host", "vde"], default=None)
+    parser.add_argument(
+        "--installer-automation",
+        choices=["inherit", "on", "off"],
+        default="inherit",
+        help="per-run installer automation override; inherit resolves to the persisted/default-off policy",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", choices=["text", "json"], default="text")
 
@@ -28,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     _common_arguments(plan_parser)
 
     custom_parser = subparsers.add_parser("custom-image", help="run the Ubuntu custom-image smoke lane")
+    custom_parser.add_argument("--arch", choices=["x86_64", "aarch64"], default="x86_64")
     custom_parser.add_argument("--dry-run", action="store_true")
     custom_parser.add_argument("--format", choices=["text", "json"], default="text")
 
@@ -44,7 +52,9 @@ def main(argv: list[str] | None = None) -> int:
                 distro="ubuntu",
                 boot_mode="uefi",
                 lane="custom-image",
+                arch=args.arch,
                 network_mode="user",
+                installer_automation_override="inherit",
                 dry_run=args.dry_run,
             )
         else:
@@ -54,7 +64,9 @@ def main(argv: list[str] | None = None) -> int:
                 distro=args.distro,
                 boot_mode=args.boot_mode,
                 lane="backend",
+                arch=args.arch,
                 network_mode=network_mode,
+                installer_automation_override=args.installer_automation,
                 dry_run=args.dry_run or args.command == "plan",
             )
         plan = build_plan(request)

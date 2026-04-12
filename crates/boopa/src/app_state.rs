@@ -2,7 +2,9 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use boot_recipe::{BootMode, DhcpGuidance, DistroId, all_distros, get_recipe};
+use boot_recipe::{
+    Architecture, BootMode, DhcpGuidance, DistroId, all_distros, get_recipe, get_recipe_for,
+};
 use image_cache::{CacheEntry, ImageCache};
 
 use crate::autoinstall::{
@@ -12,9 +14,14 @@ use crate::autoinstall::{
 use crate::boot_assets::{BootAssetTransport, ResolvedBootAsset};
 use crate::config::Config;
 use crate::dhcp::now_unix_secs;
+use crate::installer_automation::{
+    InstallerAutomationConfigResponse, InstallerAutomationConfigUpdate,
+    PersistedInstallerAutomationConfig,
+};
 use crate::persistence::{
-    PersistedDhcpLease, PersistedDhcpLeases, PersistedSelection, load_dhcp_leases, load_selection,
-    load_ubuntu_autoinstall, save_dhcp_leases, save_selection, save_ubuntu_autoinstall,
+    PersistedDhcpLease, PersistedDhcpLeases, PersistedSelection, load_dhcp_leases,
+    load_installer_automation, load_selection, load_ubuntu_autoinstall, save_dhcp_leases,
+    save_installer_automation, save_selection, save_ubuntu_autoinstall,
 };
 
 #[derive(Clone)]
@@ -23,6 +30,7 @@ pub struct AppState {
     cache: ImageCache,
     selected_distro: Arc<tokio::sync::RwLock<DistroId>>,
     ubuntu_autoinstall: Arc<tokio::sync::RwLock<PersistedUbuntuAutoinstallConfig>>,
+    installer_automation: Arc<tokio::sync::RwLock<PersistedInstallerAutomationConfig>>,
     dhcp_leases: Arc<tokio::sync::RwLock<PersistedDhcpLeases>>,
 }
 
@@ -31,6 +39,8 @@ impl AppState {
         tokio::fs::create_dir_all(&config.data_dir).await?;
         let persisted = load_selection(&config.state_path()).await?;
         let ubuntu_autoinstall = load_ubuntu_autoinstall(&config.ubuntu_autoinstall_path()).await?;
+        let installer_automation =
+            load_installer_automation(&config.installer_automation_path()).await?;
         let mut dhcp_leases = load_dhcp_leases(&config.dhcp_leases_path()).await?;
         let now = now_unix_secs();
         dhcp_leases
@@ -44,6 +54,7 @@ impl AppState {
             cache,
             selected_distro: Arc::new(tokio::sync::RwLock::new(persisted.selected_distro)),
             ubuntu_autoinstall: Arc::new(tokio::sync::RwLock::new(ubuntu_autoinstall)),
+            installer_automation: Arc::new(tokio::sync::RwLock::new(installer_automation)),
             dhcp_leases: Arc::new(tokio::sync::RwLock::new(dhcp_leases)),
         })
     }
@@ -72,7 +83,9 @@ impl AppState {
     pub async fn dhcp_guide(&self, distro: Option<DistroId>) -> Result<DhcpResponse> {
         let selected = distro.unwrap_or(self.selected_distro().await);
         let bios = get_recipe(selected, BootMode::Bios)?.dhcp;
-        let mut uefi = get_recipe(selected, BootMode::Uefi)?.dhcp;
+        let uefi_arch = self.uefi_boot_arch(selected);
+        let mut uefi = get_recipe_for(selected, BootMode::Uefi, uefi_arch)?.dhcp;
+        let installer_enabled = self.effective_installer_automation(selected).await;
 
         match selected {
             DistroId::Ubuntu => {
@@ -81,11 +94,21 @@ impl AppState {
                     self.config.ubuntu_uefi_iso_url(),
                     self.config.ubuntu_uefi_autoinstall_seed_url()
                 ));
+                uefi.notes.push(format!(
+                    "Ubuntu installer automation is {} (source: {}).",
+                    enabled_label(installer_enabled),
+                    installer_source_label(self.config.installer_automation_override)
+                ));
             }
             DistroId::Fedora => {
                 uefi.notes.push(format!(
                     "Generated grub.cfg injects inst.ks={}; boot clients must reach boopa's HTTP port in addition to TFTP.",
                     self.config.fedora_uefi_kickstart_url()
+                ));
+                uefi.notes.push(format!(
+                    "Fedora installer automation is {} (source: {}).",
+                    enabled_label(installer_enabled),
+                    installer_source_label(self.config.installer_automation_override)
                 ));
             }
             DistroId::Arch => {}
@@ -120,7 +143,10 @@ impl AppState {
         let selected = self.selected_distro().await;
         Ok(CacheResponse {
             selected,
-            entries: self.cache.status_for_distro(selected).await?,
+            entries: self
+                .cache
+                .status_for_distro_with_uefi_arch(selected, self.uefi_boot_arch(selected))
+                .await?,
         })
     }
 
@@ -131,13 +157,29 @@ impl AppState {
     ) -> Result<CacheResponse> {
         let selected = distro.unwrap_or(self.selected_distro().await);
         let entries = match mode {
-            Some(m) => self.cache.refresh_distro_mode(selected, m).await?,
-            None => self.cache.refresh_distro(selected).await?,
+            Some(m) => {
+                self.cache
+                    .refresh_distro_mode_for_arch(selected, m, self.arch_for_mode(selected, m))
+                    .await?
+            }
+            None => {
+                let mut entries = self
+                    .cache
+                    .refresh_distro_mode(selected, BootMode::Bios)
+                    .await?;
+                entries.extend(
+                    self.cache
+                        .refresh_distro_mode_for_arch(
+                            selected,
+                            BootMode::Uefi,
+                            self.uefi_boot_arch(selected),
+                        )
+                        .await?,
+                );
+                entries
+            }
         };
-        Ok(CacheResponse {
-            selected,
-            entries,
-        })
+        Ok(CacheResponse { selected, entries })
     }
 
     pub async fn ubuntu_autoinstall_config(&self) -> Result<UbuntuAutoinstallConfigResponse> {
@@ -160,20 +202,45 @@ impl AppState {
         updated.to_response().map_err(UpdateError::from)
     }
 
+    pub async fn installer_automation_config(&self) -> InstallerAutomationConfigResponse {
+        self.installer_automation.read().await.to_response()
+    }
+
+    pub async fn update_installer_automation(
+        &self,
+        update: InstallerAutomationConfigUpdate,
+    ) -> Result<InstallerAutomationConfigResponse> {
+        let updated = {
+            let existing = self.installer_automation.read().await.clone();
+            existing.apply_update(update)
+        };
+        save_installer_automation(&self.config.installer_automation_path(), &updated).await?;
+        {
+            let mut state = self.installer_automation.write().await;
+            *state = updated.clone();
+        }
+        Ok(updated.to_response())
+    }
+
     pub async fn resolve_boot_asset(
         &self,
         requested_path: &str,
         transport: BootAssetTransport,
     ) -> Option<ResolvedBootAsset> {
         let ubuntu_autoinstall = self.ubuntu_autoinstall.read().await.clone();
-        crate::boot_assets::resolve_asset_with_ubuntu_autoinstall(
+        let selected = self.selected_distro().await;
+        crate::boot_assets::resolve_asset_with_installer_settings(
             &self.config.cache_dir(),
-            self.selected_distro().await,
-            &ubuntu_autoinstall,
-            requested_path,
-            self.config.tftp_advertise_addr,
-            &self.config.guest_http_base_url(),
-            transport,
+            crate::boot_assets::BootAssetResolveRequest {
+                distro: selected,
+                uefi_arch: self.uefi_boot_arch(selected),
+                ubuntu_autoinstall: &ubuntu_autoinstall,
+                installer_automation: self.effective_installer_automation_config().await,
+                requested_path,
+                tftp_endpoint: self.config.tftp_advertise_addr,
+                guest_http_base_url: &self.config.guest_http_base_url(),
+                transport,
+            },
         )
     }
 
@@ -290,6 +357,56 @@ impl AppState {
         }
 
         !leases.leases.iter().any(|lease| lease.ip_address == ip)
+    }
+
+    pub async fn effective_installer_automation(&self, distro: DistroId) -> bool {
+        if let Some(value) = self.config.installer_automation_override {
+            return value;
+        }
+        let settings = self.installer_automation.read().await;
+        match distro {
+            DistroId::Ubuntu => settings.ubuntu_autoinstall_enabled,
+            DistroId::Fedora => settings.fedora_kickstart_enabled,
+            DistroId::Arch => false,
+        }
+    }
+
+    async fn effective_installer_automation_config(&self) -> PersistedInstallerAutomationConfig {
+        let settings = self.installer_automation.read().await.clone();
+        if let Some(value) = self.config.installer_automation_override {
+            return PersistedInstallerAutomationConfig {
+                ubuntu_autoinstall_enabled: value,
+                fedora_kickstart_enabled: value,
+            };
+        }
+        settings
+    }
+
+    fn arch_for_mode(&self, distro: DistroId, mode: BootMode) -> Architecture {
+        if mode == BootMode::Uefi {
+            self.uefi_boot_arch(distro)
+        } else {
+            Architecture::X86_64
+        }
+    }
+
+    fn uefi_boot_arch(&self, distro: DistroId) -> Architecture {
+        match (distro, self.config.boot_arch) {
+            (DistroId::Ubuntu | DistroId::Fedora, arch) => arch,
+            _ => Architecture::X86_64,
+        }
+    }
+}
+
+fn enabled_label(enabled: bool) -> &'static str {
+    if enabled { "enabled" } else { "disabled" }
+}
+
+fn installer_source_label(override_value: Option<bool>) -> &'static str {
+    if override_value.is_some() {
+        "override"
+    } else {
+        "persisted"
     }
 }
 

@@ -6,6 +6,7 @@ use boot_recipe::DistroId;
 use serde::{Deserialize, Serialize};
 
 use crate::autoinstall::PersistedUbuntuAutoinstallConfig;
+use crate::installer_automation::PersistedInstallerAutomationConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedSelection {
@@ -77,6 +78,44 @@ pub async fn load_ubuntu_autoinstall(
 pub async fn save_ubuntu_autoinstall(
     path: &Path,
     config: &PersistedUbuntuAutoinstallConfig,
+) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+
+    let payload = serde_json::to_vec_pretty(config)?;
+    tokio::fs::write(path, payload)
+        .await
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+pub async fn load_installer_automation(
+    path: &Path,
+) -> anyhow::Result<PersistedInstallerAutomationConfig> {
+    match tokio::fs::read(path).await {
+        Ok(contents) => serde_json::from_slice(&contents).with_context(|| {
+            format!(
+                "failed to parse installer automation settings at {}",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(PersistedInstallerAutomationConfig::default())
+        }
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "failed to read installer automation settings at {}",
+                path.display()
+            )
+        }),
+    }
+}
+
+pub async fn save_installer_automation(
+    path: &Path,
+    config: &PersistedInstallerAutomationConfig,
 ) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
