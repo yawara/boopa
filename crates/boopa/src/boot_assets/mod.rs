@@ -129,16 +129,7 @@ pub fn resolve_asset_with_installer_settings(
 ) -> Option<ResolvedBootAsset> {
     let normalized = request.requested_path.trim_start_matches('/');
 
-    if let Some(asset) = resolve_generated_asset(
-        request.distro,
-        request.uefi_arch,
-        request.ubuntu_autoinstall,
-        &request.installer_automation,
-        normalized,
-        request.tftp_endpoint,
-        request.guest_http_base_url,
-        request.transport,
-    ) {
+    if let Some(asset) = resolve_generated_asset(&request, normalized) {
         return Some(asset);
     }
 
@@ -176,57 +167,51 @@ pub fn resolve_asset_with_installer_settings(
 }
 
 fn resolve_generated_asset(
-    distro: DistroId,
-    uefi_arch: Architecture,
-    ubuntu_autoinstall: &PersistedUbuntuAutoinstallConfig,
-    installer_automation: &PersistedInstallerAutomationConfig,
+    request: &BootAssetResolveRequest<'_>,
     normalized: &str,
-    tftp_endpoint: SocketAddr,
-    guest_http_base_url: &str,
-    transport: BootAssetTransport,
 ) -> Option<ResolvedBootAsset> {
-    let generated = match distro {
+    let generated = match request.distro {
         DistroId::Ubuntu if UBUNTU_UEFI_GRUB_CFG_ALIASES.contains(&normalized) => Some((
             "ubuntu/uefi/grub.cfg",
             render_ubuntu_uefi_grub_cfg(
-                tftp_endpoint,
-                guest_http_base_url,
-                installer_automation.ubuntu_autoinstall_enabled,
+                request.tftp_endpoint,
+                request.guest_http_base_url,
+                request.installer_automation.ubuntu_autoinstall_enabled,
             ),
             true,
         )),
         DistroId::Ubuntu
-            if installer_automation.ubuntu_autoinstall_enabled
+            if request.installer_automation.ubuntu_autoinstall_enabled
                 && normalized == UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH =>
         {
             Some((
                 UBUNTU_UEFI_AUTOINSTALL_USER_DATA_PATH,
-                render_user_data(ubuntu_autoinstall).ok()?,
+                render_user_data(request.ubuntu_autoinstall).ok()?,
                 false,
             ))
         }
         DistroId::Ubuntu
-            if installer_automation.ubuntu_autoinstall_enabled
+            if request.installer_automation.ubuntu_autoinstall_enabled
                 && normalized == UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH =>
         {
             Some((
                 UBUNTU_UEFI_AUTOINSTALL_META_DATA_PATH,
-                render_meta_data(ubuntu_autoinstall),
+                render_meta_data(request.ubuntu_autoinstall),
                 false,
             ))
         }
         DistroId::Fedora if FEDORA_UEFI_GRUB_CFG_ALIASES.contains(&normalized) => Some((
             "fedora/uefi/grub.cfg",
             render_fedora_uefi_grub_cfg(
-                tftp_endpoint,
-                guest_http_base_url,
-                uefi_arch,
-                installer_automation.fedora_kickstart_enabled,
+                request.tftp_endpoint,
+                request.guest_http_base_url,
+                request.uefi_arch,
+                request.installer_automation.fedora_kickstart_enabled,
             ),
             true,
         )),
         DistroId::Fedora
-            if installer_automation.fedora_kickstart_enabled
+            if request.installer_automation.fedora_kickstart_enabled
                 && normalized == FEDORA_UEFI_KICKSTART_PATH =>
         {
             Some((
@@ -238,7 +223,7 @@ fn resolve_generated_asset(
         _ => None,
     }?;
 
-    if !generated.2 && transport == BootAssetTransport::Tftp {
+    if !generated.2 && request.transport == BootAssetTransport::Tftp {
         return None;
     }
 
